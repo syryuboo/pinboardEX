@@ -1,4 +1,4 @@
-# 모아보기 - pinboard chrome extension
+# 모아찍기 - pinboard chrome extension
 
 - 간단하게 쓰고 지우는 인스턴트 핀보드
 - 모으고> 찍고> 비운다.
