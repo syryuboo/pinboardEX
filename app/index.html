@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pinboard — Infinite Frameless Media Canvas</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main id="viewport" tabindex="0" aria-label="Infinite media board" data-i18n-aria-label="viewport.aria">
+      <div id="world"></div>
+
+      <section id="empty-guide" aria-live="polite">
+        <h1>Pinboard</h1>
+        <p class="guide-lead" data-i18n="guide.lead">Drag and drop images, videos, or text from other tabs onto this canvas.</p>
+        <ul class="guide-tips">
+          <li><strong data-i18n="guide.tip1.label">Drop / Paste</strong>: <span data-i18n="guide.tip1.body">Image URLs, YouTube URLs (watch · shorts · youtu.be), .mp4/.webm, or plain text</span></li>
+          <li><strong data-i18n="guide.tip2.label">Pan / Zoom</strong>: <span data-i18n="guide.tip2.body">Drag empty space or scroll to pan; Ctrl/Cmd + wheel or pinch to zoom</span></li>
+          <li><strong data-i18n="guide.tip3.label">Edit</strong>: <span data-i18n="guide.tip3.body">Drag corners to resize, double-click text to edit, Delete to remove</span></li>
+          <li><strong data-i18n="guide.tip4.label">Auto-save</strong>: <span data-i18n="guide.tip4.body">Saved automatically in localStorage</span></li>
+        </ul>
+      </section>
+
+      <div id="drop-overlay" hidden>
+        <div class="drop-overlay-box" data-i18n="drop.overlay">Drop here to place on board</div>
+      </div>
+    </main>
+
+    <div id="url-popover" hidden role="dialog" aria-label="Add media URL or text" data-i18n-aria-label="popover.aria">
+      <form id="url-form">
+        <input
+          id="url-input"
+          type="text"
+          placeholder="Enter image, YouTube, .mp4 URL, or text..."
+          data-i18n-placeholder="popover.placeholder"
+          autocomplete="off"
+          required
+        />
+        <button type="submit" class="hud-btn primary" data-i18n="btn.add">Add</button>
+        <button type="button" id="btn-url-cancel" class="hud-btn" data-i18n="btn.close">Close</button>
+      </form>
+    </div>
+
+    <div id="layout-popover" hidden role="dialog" aria-label="Choose layout" data-i18n-aria-label="layout.popoverAria">
+      <button type="button" class="hud-btn layout-option layout-free-btn active" data-layout-cols="free" aria-pressed="true" data-i18n="btn.layoutFree" data-i18n-title="btn.layoutFreeTitle">Free</button>
+      <div class="layout-option-grid">
+        <button type="button" class="hud-btn layout-option" data-layout-cols="1">1 Col</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="2">2 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="3">3 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="4">4 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="5">5 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="6">6 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="7">7 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="8">8 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="9">9 Cols</button>
+        <button type="button" class="hud-btn layout-option" data-layout-cols="10">10 Cols</button>
+      </div>
+    </div>
+
+    <div id="export-popover" hidden role="dialog" aria-label="Choose export format" data-i18n-aria-label="export.popoverAria">
+      <button type="button" class="hud-btn export-option" data-export-format="json" data-i18n="export.json">JSON Backup (.json)</button>
+      <button type="button" class="hud-btn export-option" data-export-format="html" data-i18n="export.html">HTML Page (.html)</button>
+    </div>
+
+    <aside id="hud" aria-label="Board controls" data-i18n-aria-label="hud.aria">
+      <span id="ext-status" class="ext-badge" data-connected="false" title="Extension disconnected" data-i18n-title="ext.standaloneTitle">
+        <span class="ext-dot"></span>
+        <span class="ext-label" data-i18n="ext.standalone">Standalone</span>
+      </span>
+      <div class="hud-divider"></div>
+      <button type="button" id="btn-zoom-reset" class="hud-btn" title="Reset zoom to 100%" data-i18n-title="btn.zoomResetTitle">100%</button>
+      <button type="button" id="btn-fit" class="hud-btn" title="Fit all items in view" data-i18n="btn.fit" data-i18n-title="btn.fitTitle">Fit All</button>
+      <button type="button" id="btn-snap" class="hud-btn active" aria-pressed="true" title="1/5 grid snap enabled" data-i18n="btn.snap" data-i18n-title="btn.snapOnTitle">Snap</button>
+      <div class="hud-divider"></div>
+      <button type="button" id="btn-layout" class="hud-btn" aria-haspopup="true" aria-expanded="false" title="Choose layout" data-i18n-title="btn.layoutTitle">Layout</button>
+      <div class="hud-divider"></div>
+      <button type="button" id="btn-add-url" class="hud-btn" title="Add URL or text directly" data-i18n="btn.addItem" data-i18n-title="btn.addItemTitle">+ Add</button>
+      <button type="button" id="btn-export" class="hud-btn" aria-haspopup="true" aria-expanded="false" title="Export board (JSON / HTML)" data-i18n="btn.export" data-i18n-title="btn.exportTitle">Export</button>
+      <button type="button" id="btn-import" class="hud-btn" title="Import board state from JSON" data-i18n="btn.import" data-i18n-title="btn.importTitle">Import</button>
+      <input type="file" id="import-file" accept="application/json,.json" hidden />
+      <button type="button" id="btn-clear" class="hud-btn danger" title="Clear all items on board" data-i18n="btn.clear" data-i18n-title="btn.clearTitle">Clear</button>
+    </aside>
+
+    <div id="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

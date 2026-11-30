@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Pinboard Companion",
+  "version": "0.1.0",
+  "description": "다른 탭의 이미지·동영상 실제 렌더링 크기를 캡처하고 Pinboard 무한 캔버스로 전송합니다.",
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "http://localhost:8787/*",
+        "http://127.0.0.1:8787/*",
+        "http://10.30.21.145:8787/*"
+      ],
+      "js": [
+        "content-capture.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost:8787/*",
+        "http://127.0.0.1:8787/*",
+        "http://10.30.21.145:8787/*"
+      ],
+      "js": [
+        "content-board.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
