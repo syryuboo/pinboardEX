@@ -104,24 +104,24 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertTrue((EXT_DIR / worker).is_file())
 
         content_scripts = manifest.get("content_scripts", [])
-        self.assertGreaterEqual(len(content_scripts), 2)
+        self.assertEqual(len(content_scripts), 1)
+        capture_entry = content_scripts[0]
+        matches = capture_entry.get("matches", [])
+        self.assertIn("http://*/*", matches)
+        self.assertIn("https://*/*", matches)
+        self.assertEqual(capture_entry.get("js"), ["content-capture.js"])
+        for script_rel in capture_entry.get("js", []):
+            self.assertTrue(
+                (EXT_DIR / script_rel).is_file(),
+                f"Missing content script: {script_rel}",
+            )
 
-        board_matches_found = False
-        lan_matches_found = False
-        for entry in content_scripts:
-            matches = entry.get("matches", [])
-            if "http://localhost:8787/*" in matches:
-                board_matches_found = True
-            if "http://10.30.21.145:8787/*" in matches:
-                lan_matches_found = True
-            for script_rel in entry.get("js", []):
-                self.assertTrue(
-                    (EXT_DIR / script_rel).is_file(),
-                    f"Missing content script: {script_rel}",
-                )
-
-        self.assertTrue(board_matches_found, "localhost:8787 match rule missing in manifest.json")
-        self.assertTrue(lan_matches_found, "10.30.21.145:8787 match rule missing in manifest.json")
+        self.assertFalse((EXT_DIR / "content-board.js").exists())
+        manifest_raw = manifest_path.read_text(encoding="utf-8")
+        background_raw = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+        for dev_host in ("localhost:8787", "127.0.0.1:8787", "10.30.21.145:8787"):
+            self.assertNotIn(dev_host, manifest_raw)
+            self.assertNotIn(dev_host, background_raw)
 
     def test_text_card_support_present_in_modules_and_extension(self) -> None:
         state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
@@ -360,7 +360,13 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.1")
+        self.assertEqual(manifest.get("version"), "1.2.2")
+
+        privacy_path = PINBOARD_ROOT / "PRIVACY.md"
+        self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
+        privacy_md = privacy_path.read_text(encoding="utf-8")
+        self.assertIn("100% locally", privacy_md)
+        self.assertIn("외부 서버", privacy_md)
 
 
 if __name__ == "__main__":

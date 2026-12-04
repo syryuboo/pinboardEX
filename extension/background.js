@@ -1,10 +1,5 @@
 const DRAG_TTL_MS = 30_000;
 const FALLBACK_RECENT_MS = 5_000;
-const BOARD_TAB_PATTERNS = [
-  'http://localhost:8787/*',
-  'http://127.0.0.1:8787/*',
-  'http://10.30.21.145:8787/*',
-];
 const SESSION_KEY = 'pinboard_recent_drags';
 const PENDING_KEY = 'pendingItems';
 
@@ -191,7 +186,7 @@ function openBoardInSplitViewOrFallback(activeTab) {
 async function dispatchToBoardOrQueue(payload) {
   if (!payload || (!payload.url && !payload.text)) return;
   const tabs = await chrome.tabs.query({
-    url: [`${getExtensionBoardUrl()}*`, ...BOARD_TAB_PATTERNS],
+    url: [`${getExtensionBoardUrl()}*`],
   });
   if (tabs && tabs.length > 0) {
     for (const tab of tabs) {
