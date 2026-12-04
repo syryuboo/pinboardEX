@@ -342,17 +342,25 @@ class PinboardPrototypeTests(unittest.TestCase):
         parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
         main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
         renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+        manifest = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
 
         self.assertIn("export function looksLikeHtmlSource", parser_js)
         self.assertIn("export function parsePlainInputs", parser_js)
+        self.assertIn("SPLIT_HEADING_STYLES", parser_js)
+        self.assertIn("H1: { fontSize: 28, fontWeight: 'bold' }", parser_js)
+        self.assertIn("H2: { fontSize: 22, fontWeight: 'bold' }", parser_js)
+        self.assertIn("H3: { fontSize: 18, fontWeight: 'bold' }", parser_js)
+        self.assertIn("hasStructuredText", parser_js)
         self.assertIn("'BUTTON'", parser_js)
         self.assertIn("aria-hidden", parser_js)
         self.assertIn("flushText()", parser_js)
         self.assertIn("parsePlainInputs(plain)", parser_js)
         self.assertIn("parsePlainInputs", main_js)
+        self.assertIn("descriptor.textStyle", main_js)
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
+        self.assertEqual(manifest.get("version"), "1.2.1")
 
 
 if __name__ == "__main__":

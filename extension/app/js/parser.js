@@ -176,6 +176,11 @@ const BLOCK_HTML_TAGS = new Set([
 
 const DOUBLE_BREAK_TAGS = new Set(['P', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'PRE']);
 const HEADING_HTML_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const SPLIT_HEADING_STYLES = {
+  H1: { fontSize: 28, fontWeight: 'bold' },
+  H2: { fontSize: 22, fontWeight: 'bold' },
+  H3: { fontSize: 18, fontWeight: 'bold' },
+};
 const KNOWN_HTML_TAGS = new Set([
   'html',
   'head',
@@ -357,6 +362,7 @@ export function extractItemsFromHtml(htmlString) {
   const seenMediaUrls = new Set();
   const listStack = [];
   let textBuffer = '';
+  let currentTextStyle = null;
 
   const appendBreak = (count = 1) => {
     if (!textBuffer.trim()) return;
@@ -375,14 +381,18 @@ export function extractItemsFromHtml(htmlString) {
     const cleaned = cleanBufferedText(textBuffer);
     textBuffer = '';
     if (!cleaned || seenMediaUrls.has(cleaned)) return;
-    items.push({
+    const item = {
       type: 'text',
       text: cleaned,
       url: '',
       width: null,
       height: null,
       candidateUrls: [],
-    });
+    };
+    if (currentTextStyle) {
+      item.textStyle = { ...currentTextStyle };
+    }
+    items.push(item);
   };
 
   const pushMediaItem = (descriptor) => {
@@ -543,6 +553,18 @@ export function extractItemsFromHtml(htmlString) {
         walkNode(child, { inPre, inHeading });
       }
       appendBreak(1);
+      return;
+    }
+
+    if (SPLIT_HEADING_STYLES[tag]) {
+      flushText();
+      const prevStyle = currentTextStyle;
+      currentTextStyle = SPLIT_HEADING_STYLES[tag];
+      for (const child of Array.from(node.childNodes || [])) {
+        walkNode(child, { inPre, inHeading: true });
+      }
+      flushText();
+      currentTextStyle = prevStyle;
       return;
     }
 
@@ -742,9 +764,13 @@ export async function parseDataTransferItems(dataTransfer) {
         }
       }
     } else if (htmlTextItem && !uriList) {
+      const hasStructuredText =
+        htmlItems.length > 1 || htmlItems.some((it) => Boolean(it.textStyle));
       if (looksLikeHtmlSource(plainTrimmed)) {
         const extractedPlain = extractItemsFromHtml(plainTrimmed);
         results = extractedPlain.length > 0 ? extractedPlain : htmlItems;
+      } else if (hasStructuredText) {
+        results = htmlItems;
       } else if (plainTrimmed && !isSingleUrlText(plainTrimmed)) {
         results = [
           {

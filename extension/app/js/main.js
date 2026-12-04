@@ -230,15 +230,19 @@ function resolveInitialDimensions(descriptor, { isMultiBatch = false } = {}) {
   }
   if (descriptor.type === 'text') {
     const text = descriptor.text || '';
+    const fontSize = descriptor.textStyle?.fontSize || 16;
+    const charW = Math.max(10, Math.round(fontSize * 0.72));
+    const lineH = Math.round(fontSize * 1.65);
     const lines = text.split(/\r?\n/);
     const maxLineLen = lines.reduce((max, line) => Math.max(max, line.length), 0);
     const isLongText = isMultiBatch || text.length > 140 || lines.length >= 4;
     const maxW = isLongText ? 480 : 380;
     const minW = isMultiBatch ? 360 : 180;
-    const width = Math.min(maxW, Math.max(minW, maxLineLen * 12 + 48));
-    const estLines = Math.max(lines.length, Math.ceil(text.length / Math.max(12, Math.floor((width - 36) / 11))));
+    const width = Math.min(maxW, Math.max(minW, maxLineLen * charW + 48));
+    const charsPerLine = Math.max(10, Math.floor((width - 36) / Math.max(9, Math.round(fontSize * 0.68))));
+    const estLines = Math.max(lines.length, Math.ceil(text.length / charsPerLine));
     const maxH = isLongText ? 380 : 240;
-    const height = Math.min(maxH, Math.max(60, estLines * 26 + 30));
+    const height = Math.min(maxH, Math.max(60, estLines * lineH + 30));
     return { width, height, hasExplicitSize: false };
   }
   if (descriptor.type === 'youtube') {
@@ -279,6 +283,7 @@ function spawnItemFromDescriptor(
     type: descriptor.type,
     url: descriptor.url || '',
     text: descriptor.text || '',
+    ...(descriptor.textStyle ? { textStyle: descriptor.textStyle } : {}),
     embedId: descriptor.embedId || null,
     startSeconds: descriptor.startSeconds || 0,
     sourcePageUrl: descriptor.sourcePageUrl || '',
