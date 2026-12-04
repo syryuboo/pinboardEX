@@ -94,9 +94,105 @@ async function drainPendingItems() {
   return items;
 }
 
+function getExtensionBoardUrl() {
+  return chrome.runtime.getURL('app/index.html');
+}
+
+function getSplitViewNoneId() {
+  return typeof chrome.tabs?.SPLIT_VIEW_ID_NONE === 'number'
+    ? chrome.tabs.SPLIT_VIEW_ID_NONE
+    : -1;
+}
+
+function supportsNativeSplitView() {
+  return (
+    typeof chrome.tabs?.createSplit === 'function' ||
+    typeof chrome.tabs?.SPLIT_VIEW_ID_NONE === 'number'
+  );
+}
+
+function isTabInSplitView(tab) {
+  return typeof tab?.splitViewId === 'number' && tab.splitViewId !== getSplitViewNoneId();
+}
+
+function configureSidePanelBehavior() {
+  if (chrome.sidePanel?.setPanelBehavior) {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+  }
+}
+
+function openSidePanel(windowId) {
+  if (!chrome.sidePanel?.open || windowId === undefined) {
+    return Promise.reject(new Error('Side panel API unavailable'));
+  }
+  return chrome.sidePanel.open({ windowId });
+}
+
+async function openOrFocusBoardTab() {
+  const extBoardUrl = getExtensionBoardUrl();
+  const tabs = await chrome.tabs.query({ url: `${extBoardUrl}*` });
+  const existing = tabs.find((tab) => tab.id !== undefined);
+  if (existing?.id !== undefined) {
+    await chrome.tabs.update(existing.id, { active: true });
+    if (existing.windowId !== undefined) {
+      await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
+    }
+    return existing;
+  }
+  return chrome.tabs.create({ url: extBoardUrl });
+}
+
+async function openNativeSplitView(activeTab, extBoardUrl) {
+  if (activeTab?.windowId !== undefined) {
+    const existingTabs = await chrome.tabs.query({
+      url: `${extBoardUrl}*`,
+      windowId: activeTab.windowId,
+    });
+    const pairedBoard = existingTabs.find(
+      (tab) =>
+        tab.id !== undefined &&
+        isTabInSplitView(tab) &&
+        isTabInSplitView(activeTab) &&
+        tab.splitViewId === activeTab.splitViewId
+    );
+    if (pairedBoard?.id !== undefined) {
+      await chrome.tabs.update(pairedBoard.id, { active: true });
+      return pairedBoard;
+    }
+  }
+
+  if (activeTab?.id !== undefined && !activeTab.pinned && !isTabInSplitView(activeTab)) {
+    return chrome.tabs.create({
+      url: extBoardUrl,
+      windowId: activeTab.windowId,
+      splitWithTabId: activeTab.id,
+      active: true,
+    });
+  }
+
+  throw new Error('Active tab is not eligible for native split view');
+}
+
+function openBoardInSplitViewOrFallback(activeTab) {
+  const extBoardUrl = getExtensionBoardUrl();
+  if (!supportsNativeSplitView()) {
+    return openSidePanel(activeTab?.windowId).catch(() => openOrFocusBoardTab());
+  }
+
+  if (activeTab?.url?.startsWith(extBoardUrl)) {
+    return Promise.resolve(activeTab);
+  }
+
+  return openNativeSplitView(activeTab, extBoardUrl).catch(() =>
+    openSidePanel(activeTab?.windowId).catch(() => openOrFocusBoardTab())
+  );
+}
+
 async function dispatchToBoardOrQueue(payload) {
-  if (!payload || !payload.url) return;
-  const tabs = await chrome.tabs.query({ url: BOARD_TAB_PATTERNS });
+  if (!payload || (!payload.url && !payload.text)) return;
+  const tabs = await chrome.tabs.query({
+    url: [`${getExtensionBoardUrl()}*`, ...BOARD_TAB_PATTERNS],
+  });
   if (tabs && tabs.length > 0) {
     for (const tab of tabs) {
       if (!tab.id) continue;
@@ -106,6 +202,12 @@ async function dispatchToBoardOrQueue(payload) {
       } catch (_) {}
     }
   }
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'PUSH_ITEM', payload });
+    if (response?.ok) {
+      return;
+    }
+  } catch (_) {}
   await queuePendingItem(payload);
 }
 
@@ -113,31 +215,57 @@ function registerContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: 'pinboard-add-image',
-      title: 'Pinboard에 이미지 추가',
+      title: '모아샷에 이미지 추가',
       contexts: ['image'],
     });
     chrome.contextMenus.create({
       id: 'pinboard-add-media',
-      title: 'Pinboard에 링크/동영상 추가',
+      title: '모아샷에 링크/동영상 추가',
       contexts: ['link', 'video', 'page'],
     });
     chrome.contextMenus.create({
       id: 'pinboard-add-text',
-      title: 'Pinboard에 텍스트 추가',
+      title: '모아샷에 텍스트 추가',
       contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: 'pinboard-open-sidepanel',
+      title: '모아샷 사이드 패널로 열기',
+      contexts: ['action'],
+    });
+    chrome.contextMenus.create({
+      id: 'pinboard-open-tab',
+      title: '모아샷 새 탭으로 열기',
+      contexts: ['action'],
     });
   });
 }
 
+chrome.action.onClicked.addListener((activeTab) => {
+  openBoardInSplitViewOrFallback(activeTab);
+});
+
 chrome.runtime.onInstalled.addListener(() => {
+  configureSidePanelBehavior();
   registerContextMenus();
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  configureSidePanelBehavior();
   registerContextMenus();
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === 'pinboard-open-sidepanel') {
+    openSidePanel(tab?.windowId).catch(() => openOrFocusBoardTab());
+    return;
+  }
+
+  if (info.menuItemId === 'pinboard-open-tab') {
+    openOrFocusBoardTab();
+    return;
+  }
+
   if (info.menuItemId === 'pinboard-add-text') {
     const selectedText = (info.selectionText || '').trim();
     if (!selectedText) return;

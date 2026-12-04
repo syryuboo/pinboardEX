@@ -1,0 +1,868 @@
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.bmp']);
+
+function parseTimeStringToSeconds(raw) {
+  if (!raw) return 0;
+  const trimmed = String(raw).trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Number.parseInt(trimmed, 10);
+  }
+  const match = trimmed.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i);
+  if (!match) return 0;
+  const hours = Number.parseInt(match[1] || '0', 10);
+  const mins = Number.parseInt(match[2] || '0', 10);
+  const secs = Number.parseInt(match[3] || '0', 10);
+  return hours * 3600 + mins * 60 + secs;
+}
+
+function safeUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed);
+  } catch (_) {
+    return null;
+  }
+}
+
+function getPathExtension(urlStr) {
+  const parsed = safeUrl(urlStr);
+  if (!parsed) return '';
+  const pathname = parsed.pathname.toLowerCase();
+  const dotIdx = pathname.lastIndexOf('.');
+  if (dotIdx === -1) return '';
+  return pathname.slice(dotIdx);
+}
+
+function parsePixelSize(value) {
+  if (value === null || value === undefined) return null;
+  const match = String(value).trim().match(/^(\d+(?:\.\d+)?)(?:px)?$/i);
+  if (!match) return null;
+  const num = Number.parseFloat(match[1]);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
+/**
+ * Parse a YouTube URL into embed ID, Shorts flag, and start timestamp.
+ */
+export function parseYouTubeUrl(url) {
+  const parsed = safeUrl(url);
+  if (!parsed) return null;
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  let embedId = null;
+  let isShorts = false;
+
+  if (host === 'youtu.be') {
+    embedId = parts[0] || null;
+  } else if (
+    host === 'youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'music.youtube.com' ||
+    host === 'youtube-nocookie.com'
+  ) {
+    if (parts[0] === 'watch' || parsed.pathname === '/watch') {
+      embedId = parsed.searchParams.get('v');
+    } else if (parts[0] === 'shorts' && parts[1]) {
+      embedId = parts[1];
+      isShorts = true;
+    } else if ((parts[0] === 'embed' || parts[0] === 'live' || parts[0] === 'v') && parts[1]) {
+      embedId = parts[1];
+    }
+  }
+
+  if (!embedId || !/^[a-zA-Z0-9_-]{6,20}$/.test(embedId)) {
+    return null;
+  }
+
+  const startRaw = parsed.searchParams.get('t') || parsed.searchParams.get('start');
+  const startSeconds = parseTimeStringToSeconds(startRaw);
+  const canonicalUrl = isShorts
+    ? `https://www.youtube.com/shorts/${embedId}`
+    : `https://www.youtube.com/watch?v=${embedId}${startSeconds > 0 ? `&t=${startSeconds}s` : ''}`;
+
+  return {
+    embedId,
+    isShorts,
+    startSeconds,
+    canonicalUrl,
+  };
+}
+
+export function isDirectVideoUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('data:video/')) return true;
+  return VIDEO_EXTENSIONS.has(getPathExtension(url));
+}
+
+export function isLikelyImageUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('data:image/')) return true;
+  if (IMAGE_EXTENSIONS.has(getPathExtension(url))) return true;
+  const parsed = safeUrl(url);
+  return Boolean(parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:'));
+}
+
+export function isSingleUrlText(str) {
+  if (!str || typeof str !== 'string') return false;
+  const trimmed = str.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  const parsed = safeUrl(trimmed);
+  return Boolean(
+    parsed &&
+      (parsed.protocol === 'http:' ||
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'data:' ||
+        parsed.protocol === 'blob:')
+  );
+}
+
+function firstUriLine(uriList) {
+  if (!uriList || typeof uriList !== 'string') return '';
+  const lines = uriList
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+  return lines[0] || '';
+}
+
+const SKIP_HTML_TAGS = new Set([
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'TEMPLATE',
+  'SVG',
+  'CANVAS',
+  'AUDIO',
+  'SOURCE',
+  'HEAD',
+  'META',
+  'LINK',
+  'BUTTON',
+  'INPUT',
+  'SELECT',
+  'TEXTAREA',
+  'KBD',
+  'DIALOG',
+]);
+
+const BLOCK_HTML_TAGS = new Set([
+  'DIV',
+  'P',
+  'SECTION',
+  'ARTICLE',
+  'HEADER',
+  'FOOTER',
+  'MAIN',
+  'ASIDE',
+  'NAV',
+  'FIGURE',
+  'FIGCAPTION',
+  'BLOCKQUOTE',
+  'PRE',
+  'TR',
+  'UL',
+  'OL',
+  'HR',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+]);
+
+const DOUBLE_BREAK_TAGS = new Set(['P', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'PRE']);
+const HEADING_HTML_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const KNOWN_HTML_TAGS = new Set([
+  'html',
+  'head',
+  'body',
+  'div',
+  'span',
+  'p',
+  'a',
+  'img',
+  'video',
+  'audio',
+  'source',
+  'iframe',
+  'section',
+  'article',
+  'main',
+  'header',
+  'footer',
+  'nav',
+  'aside',
+  'figure',
+  'figcaption',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'td',
+  'th',
+  'blockquote',
+  'pre',
+  'code',
+  'strong',
+  'b',
+  'em',
+  'i',
+  'u',
+  'br',
+  'hr',
+  'picture',
+  'svg',
+]);
+
+export function looksLikeHtmlSource(text) {
+  if (!text || typeof text !== 'string') return false;
+  const trimmed = text.trim();
+  if (!trimmed || !trimmed.includes('<') || !trimmed.includes('>')) return false;
+  if (/<!doctype\s+html/i.test(trimmed)) return true;
+  if (/<(?:img|video|source|iframe)\b[^>]*\b(?:src|data-src|srcset)\s*=/i.test(trimmed)) {
+    return true;
+  }
+
+  let hasOpenTag = false;
+  const openRe = /<([a-z][a-z0-9]*)(?:\s[^<>]*?)?>/gi;
+  let match;
+  while ((match = openRe.exec(trimmed)) !== null) {
+    if (KNOWN_HTML_TAGS.has(match[1].toLowerCase())) {
+      hasOpenTag = true;
+      break;
+    }
+  }
+  if (!hasOpenTag) return false;
+
+  const closeRe = /<\/([a-z][a-z0-9]*)\s*>/gi;
+  while ((match = closeRe.exec(trimmed)) !== null) {
+    if (KNOWN_HTML_TAGS.has(match[1].toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeMediaSrc(rawSrc) {
+  if (!rawSrc || typeof rawSrc !== 'string') return '';
+  let src = rawSrc.trim();
+  if (!src) return '';
+  if (src.startsWith('//')) {
+    src = `https:${src}`;
+  }
+  if (src.startsWith('data:image/') || src.startsWith('data:video/')) {
+    return src;
+  }
+  const parsed = safeUrl(src);
+  if (parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+    return parsed.toString();
+  }
+  return '';
+}
+
+function extractImageSrc(img) {
+  const candidates = [
+    img.getAttribute?.('src'),
+    img.getAttribute?.('data-src'),
+    img.getAttribute?.('data-original'),
+  ];
+  const srcset = img.getAttribute?.('srcset');
+  if (srcset) {
+    const first = srcset.split(',')[0]?.trim().split(/\s+/)[0];
+    if (first) candidates.push(first);
+  }
+  for (const raw of candidates) {
+    const normalized = normalizeMediaSrc(raw);
+    if (normalized) return normalized;
+  }
+  return '';
+}
+
+function isHiddenElement(el) {
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  if (el.hasAttribute?.('hidden')) return true;
+  if (el.getAttribute('aria-hidden') === 'true') return true;
+  const style = el.getAttribute('style') || '';
+  if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(style)) return true;
+  return false;
+}
+
+function cleanBufferedText(raw) {
+  return String(raw || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Extract one or more media/text descriptors from HTML clipboard/drop payload
+ * in exact document order while stripping interactive chrome (buttons/svg/aria-hidden).
+ */
+export function extractItemsFromHtml(htmlString) {
+  if (!htmlString || typeof htmlString !== 'string') return [];
+  const doc = new DOMParser().parseFromString(htmlString, 'text/html');
+  if (!doc?.body) return [];
+
+  const hasMediaTag = Boolean(doc.querySelector?.('img, video'));
+  let hasYouTubeIframe = false;
+  if (doc.querySelectorAll) {
+    for (const iframe of doc.querySelectorAll('iframe')) {
+      const iframeSrc = normalizeMediaSrc(iframe.getAttribute('src') || iframe.getAttribute('data-src') || '');
+      if (iframeSrc && parseYouTubeUrl(iframeSrc)) {
+        hasYouTubeIframe = true;
+        break;
+      }
+    }
+  }
+
+  if (!hasMediaTag && !hasYouTubeIframe && doc.querySelector) {
+    const anchors = doc.querySelectorAll ? Array.from(doc.querySelectorAll('a[href]')) : [];
+    if (anchors.length === 1) {
+      const anchor = anchors[0];
+      const anchorHref = anchor?.getAttribute('href')?.trim() || '';
+      const anchorYt = anchorHref ? parseYouTubeUrl(anchorHref) : null;
+      if (anchorHref) {
+        const bodyText = doc.body?.textContent?.trim() || '';
+        const anchorText = anchor?.textContent?.trim() || '';
+        const isStandaloneLink = Boolean(
+          anchorYt || isDirectVideoUrl(anchorHref) || (bodyText && bodyText === anchorText)
+        );
+        if (isStandaloneLink) {
+          const parsed = parsePlainInput(anchorHref);
+          if (parsed) return [parsed];
+        }
+      }
+    }
+  }
+
+  const items = [];
+  const seenMediaKeys = new Set();
+  const seenMediaUrls = new Set();
+  const listStack = [];
+  let textBuffer = '';
+
+  const appendBreak = (count = 1) => {
+    if (!textBuffer.trim()) return;
+    textBuffer = textBuffer.replace(/[ \t]+$/, '');
+    let trailingNewlines = 0;
+    for (let i = textBuffer.length - 1; i >= 0 && textBuffer[i] === '\n'; i -= 1) {
+      trailingNewlines += 1;
+    }
+    const needed = Math.max(0, count - trailingNewlines);
+    if (needed > 0) {
+      textBuffer += '\n'.repeat(needed);
+    }
+  };
+
+  const flushText = () => {
+    const cleaned = cleanBufferedText(textBuffer);
+    textBuffer = '';
+    if (!cleaned || seenMediaUrls.has(cleaned)) return;
+    items.push({
+      type: 'text',
+      text: cleaned,
+      url: '',
+      width: null,
+      height: null,
+      candidateUrls: [],
+    });
+  };
+
+  const pushMediaItem = (descriptor) => {
+    if (!descriptor) return;
+    if (descriptor.url) seenMediaUrls.add(descriptor.url);
+    for (const c of descriptor.candidateUrls || []) {
+      if (c) seenMediaUrls.add(c);
+    }
+    items.push(descriptor);
+  };
+
+  const walkNode = (node, { inPre = false, inHeading = false } = {}) => {
+    if (!node) return;
+
+    if (node.nodeType === 3) {
+      const rawVal = node.nodeValue || '';
+      if (inPre) {
+        const normalized = rawVal.replace(/\r\n?/g, '\n');
+        if (normalized) textBuffer += normalized;
+        return;
+      }
+      let collapsed = rawVal.replace(/\s+/g, ' ');
+      if (!collapsed) return;
+      if (
+        collapsed.startsWith(' ') &&
+        (!textBuffer || textBuffer.endsWith('\n') || textBuffer.endsWith(' '))
+      ) {
+        collapsed = collapsed.slice(1);
+      }
+      if (!collapsed) return;
+      textBuffer += collapsed;
+      return;
+    }
+
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName ? node.tagName.toUpperCase() : '';
+    if (SKIP_HTML_TAGS.has(tag) || isHiddenElement(node)) return;
+
+    if (tag === 'IMG') {
+      const src = extractImageSrc(node);
+      if (!src) return;
+
+      const width = parsePixelSize(node.style?.width) || parsePixelSize(node.getAttribute?.('width'));
+      const height = parsePixelSize(node.style?.height) || parsePixelSize(node.getAttribute?.('height'));
+      if (width === 1 && height === 1) return;
+
+      const anchor = node.closest?.('a[href]');
+      const anchorHref = anchor?.getAttribute?.('href')?.trim() || '';
+      const anchorYt = anchorHref ? parseYouTubeUrl(anchorHref) : null;
+
+      if (anchorYt) {
+        const key = `yt:${anchorYt.embedId}`;
+        if (seenMediaKeys.has(key)) return;
+        seenMediaKeys.add(key);
+        flushText();
+        pushMediaItem({
+          type: 'youtube',
+          url: anchorYt.canonicalUrl,
+          embedId: anchorYt.embedId,
+          isShorts: anchorYt.isShorts,
+          startSeconds: anchorYt.startSeconds,
+          width: anchorYt.isShorts ? 270 : 480,
+          height: anchorYt.isShorts ? 480 : 270,
+          candidateUrls: [anchorHref, anchorYt.canonicalUrl, src].filter(Boolean),
+        });
+        return;
+      }
+
+      if (seenMediaKeys.has(src)) return;
+      seenMediaKeys.add(src);
+      flushText();
+      pushMediaItem({
+        type: 'image',
+        url: src,
+        width,
+        height,
+        candidateUrls: [src, anchorHref].filter(Boolean),
+      });
+      return;
+    }
+
+    if (tag === 'VIDEO') {
+      const sourceEl = node.querySelector?.('source[src]');
+      const src = normalizeMediaSrc(
+        node.getAttribute?.('src') ||
+          node.getAttribute?.('data-src') ||
+          sourceEl?.getAttribute?.('src') ||
+          ''
+      );
+      if (!src || seenMediaKeys.has(src)) return;
+      seenMediaKeys.add(src);
+      flushText();
+
+      const anchor = node.closest?.('a[href]');
+      const anchorHref = anchor?.getAttribute?.('href')?.trim() || '';
+      const width = parsePixelSize(node.style?.width) || parsePixelSize(node.getAttribute?.('width'));
+      const height = parsePixelSize(node.style?.height) || parsePixelSize(node.getAttribute?.('height'));
+      pushMediaItem({
+        type: 'video',
+        url: src,
+        width,
+        height,
+        candidateUrls: [src, anchorHref].filter(Boolean),
+      });
+      return;
+    }
+
+    if (tag === 'IFRAME') {
+      const src = normalizeMediaSrc(node.getAttribute?.('src') || node.getAttribute?.('data-src') || '');
+      const yt = src ? parseYouTubeUrl(src) : null;
+      if (!yt) return;
+      const key = `yt:${yt.embedId}`;
+      if (seenMediaKeys.has(key)) return;
+      seenMediaKeys.add(key);
+      flushText();
+      pushMediaItem({
+        type: 'youtube',
+        url: yt.canonicalUrl,
+        embedId: yt.embedId,
+        isShorts: yt.isShorts,
+        startSeconds: yt.startSeconds,
+        width: yt.isShorts ? 270 : 480,
+        height: yt.isShorts ? 480 : 270,
+        candidateUrls: [src, yt.canonicalUrl].filter(Boolean),
+      });
+      return;
+    }
+
+    if (tag === 'BR') {
+      appendBreak(1);
+      return;
+    }
+
+    if (tag === 'HR') {
+      appendBreak(2);
+      return;
+    }
+
+    if (tag === 'OL' || tag === 'UL') {
+      appendBreak(1);
+      listStack.push({ ordered: tag === 'OL', count: 0 });
+      for (const child of Array.from(node.childNodes || [])) {
+        walkNode(child, { inPre, inHeading });
+      }
+      listStack.pop();
+      appendBreak(1);
+      return;
+    }
+
+    if (tag === 'LI') {
+      appendBreak(1);
+      const depth = Math.max(0, listStack.length - 1);
+      const indent = '  '.repeat(depth);
+      const top = listStack[listStack.length - 1];
+      const marker = top ? (top.ordered ? `${++top.count}. ` : '• ') : '• ';
+      textBuffer += `${indent}${marker}`;
+      for (const child of Array.from(node.childNodes || [])) {
+        walkNode(child, { inPre, inHeading });
+      }
+      appendBreak(1);
+      return;
+    }
+
+    if (HEADING_HTML_TAGS.has(tag)) {
+      if (textBuffer.trim() && !/(?:^|\n)[ \t]*(?:\d+\.|•)[ \t]*$/.test(textBuffer)) {
+        appendBreak(2);
+      }
+      for (const child of Array.from(node.childNodes || [])) {
+        walkNode(child, { inPre, inHeading: true });
+      }
+      appendBreak(1);
+      return;
+    }
+
+    if (BLOCK_HTML_TAGS.has(tag)) {
+      const gap = DOUBLE_BREAK_TAGS.has(tag) ? 2 : 1;
+      if (textBuffer.trim() && !/(?:^|\n)[ \t]*(?:\d+\.|•)[ \t]*$/.test(textBuffer)) {
+        appendBreak(gap);
+      }
+      const childInPre = inPre || tag === 'PRE';
+      for (const child of Array.from(node.childNodes || [])) {
+        walkNode(child, { inPre: childInPre, inHeading });
+      }
+      appendBreak(gap);
+      return;
+    }
+
+    const beforeLen = textBuffer.length;
+    for (const child of Array.from(node.childNodes || [])) {
+      walkNode(child, { inPre, inHeading });
+    }
+    if (!inPre && textBuffer.length > beforeLen && tag === 'SPAN') {
+      const cls = node.getAttribute?.('class') || '';
+      const isBadge =
+        node.hasAttribute?.('data-heading-num') ||
+        (inHeading && /\b(?:flex|inline-flex|block)\b/.test(cls));
+      if (isBadge && !/\s$/.test(textBuffer)) {
+        textBuffer += ' ';
+      }
+    }
+  };
+
+  for (const child of Array.from(doc.body.childNodes || [])) {
+    walkNode(child);
+  }
+  flushText();
+
+  return items;
+}
+
+/**
+ * Extract first image, video, or anchor metadata from HTML clipboard/drop payload.
+ */
+export function extractFromHtml(htmlString) {
+  return extractItemsFromHtml(htmlString)[0] || null;
+}
+
+export function parsePlainInput(text) {
+  if (!text || typeof text !== 'string') return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  if (isSingleUrlText(trimmed)) {
+    if (trimmed.startsWith('blob:')) {
+      return { error: 'BLOB_URL_UNSUPPORTED', url: trimmed, candidateUrls: [trimmed] };
+    }
+
+    const yt = parseYouTubeUrl(trimmed);
+    if (yt) {
+      return {
+        type: 'youtube',
+        url: yt.canonicalUrl,
+        embedId: yt.embedId,
+        isShorts: yt.isShorts,
+        startSeconds: yt.startSeconds,
+        width: yt.isShorts ? 270 : 480,
+        height: yt.isShorts ? 480 : 270,
+        candidateUrls: [trimmed, yt.canonicalUrl],
+      };
+    }
+
+    if (isDirectVideoUrl(trimmed)) {
+      return {
+        type: 'video',
+        url: trimmed,
+        width: null,
+        height: null,
+        candidateUrls: [trimmed],
+      };
+    }
+
+    if (isLikelyImageUrl(trimmed)) {
+      return {
+        type: 'image',
+        url: trimmed,
+        width: null,
+        height: null,
+        candidateUrls: [trimmed],
+      };
+    }
+  }
+
+  return {
+    type: 'text',
+    text: trimmed,
+    url: '',
+    width: null,
+    height: null,
+    candidateUrls: [],
+  };
+}
+
+export function parsePlainInputs(text) {
+  if (!text || typeof text !== 'string') return [];
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (looksLikeHtmlSource(trimmed)) {
+    const extracted = extractItemsFromHtml(trimmed);
+    if (extracted.length > 0) return extracted;
+  }
+  const single = parsePlainInput(text);
+  return single ? [single] : [];
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('파일을 읽을 수 없습니다.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Parse Drag & Drop or Clipboard DataTransfer into one or more descriptors.
+ * Mixed image + text selections are split into separate media and text items.
+ */
+export async function parseDataTransferItems(dataTransfer) {
+  if (!dataTransfer) return [];
+
+  let customMeta = null;
+  try {
+    const rawMeta = dataTransfer.getData('application/x-pinboard-meta');
+    if (rawMeta) {
+      customMeta = JSON.parse(rawMeta);
+    }
+  } catch (_) {}
+
+  const html = dataTransfer.getData('text/html');
+  const uriList = dataTransfer.getData('text/uri-list');
+  const plain = dataTransfer.getData('text/plain');
+  const plainTrimmed = (plain || '').trim();
+
+  const candidates = [];
+  if (customMeta?.url) candidates.push(customMeta.url);
+
+  let results = [];
+  if (html) {
+    let htmlItems = extractItemsFromHtml(html);
+    if (
+      htmlItems.length === 1 &&
+      htmlItems[0].type === 'text' &&
+      looksLikeHtmlSource(htmlItems[0].text)
+    ) {
+      const innerItems = extractItemsFromHtml(htmlItems[0].text);
+      if (innerItems.length > 0) {
+        htmlItems = innerItems;
+      }
+    }
+
+    const mediaItems = htmlItems.filter((item) => item.type !== 'text');
+    const hasTextItems = htmlItems.some((item) => item.type === 'text');
+    const htmlTextItem = htmlItems.find((item) => item.type === 'text') || null;
+
+    if (mediaItems.length > 0) {
+      if (hasTextItems) {
+        results = htmlItems;
+      } else {
+        results = [...mediaItems];
+        const mediaUrlSet = new Set(
+          mediaItems.flatMap((it) => [it.url, ...(it.candidateUrls || [])]).filter(Boolean)
+        );
+        if (
+          plainTrimmed &&
+          !mediaUrlSet.has(plainTrimmed) &&
+          !isSingleUrlText(plainTrimmed) &&
+          !looksLikeHtmlSource(plainTrimmed)
+        ) {
+          results.push({
+            type: 'text',
+            text: plainTrimmed,
+            url: '',
+            width: null,
+            height: null,
+            candidateUrls: [],
+          });
+        }
+      }
+    } else if (htmlTextItem && !uriList) {
+      if (looksLikeHtmlSource(plainTrimmed)) {
+        const extractedPlain = extractItemsFromHtml(plainTrimmed);
+        results = extractedPlain.length > 0 ? extractedPlain : htmlItems;
+      } else if (plainTrimmed && !isSingleUrlText(plainTrimmed)) {
+        results = [
+          {
+            type: 'text',
+            text: plainTrimmed,
+            url: '',
+            width: null,
+            height: null,
+            candidateUrls: [],
+          },
+        ];
+      } else {
+        results = [htmlTextItem];
+      }
+    } else if (htmlItems.length > 0) {
+      results = htmlItems;
+    }
+  }
+
+  const uriCandidate = firstUriLine(uriList);
+  if (results.length === 0 && uriCandidate && (!plainTrimmed || plainTrimmed === uriCandidate)) {
+    const parsedUri = parsePlainInput(uriCandidate);
+    if (parsedUri) results = [parsedUri];
+  }
+
+  if (results.length === 0 && dataTransfer.files && dataTransfer.files.length > 0) {
+    const fileItems = [];
+    for (const file of Array.from(dataTransfer.files)) {
+      if (file.type.startsWith('image/')) {
+        const dataUrl = await readFileAsDataUrl(file);
+        fileItems.push({
+          type: 'image',
+          url: dataUrl,
+          width: null,
+          height: null,
+          candidateUrls: [],
+        });
+      } else if (file.type.startsWith('video/')) {
+        const dataUrl = await readFileAsDataUrl(file);
+        fileItems.push({
+          type: 'video',
+          url: dataUrl,
+          width: null,
+          height: null,
+          candidateUrls: [],
+        });
+      }
+    }
+    if (fileItems.length > 0) {
+      results = fileItems;
+      if (plainTrimmed && !isSingleUrlText(plainTrimmed)) {
+        results.push({
+          type: 'text',
+          text: plainTrimmed,
+          url: '',
+          width: null,
+          height: null,
+          candidateUrls: [],
+        });
+      }
+    }
+  }
+
+  if (results.length === 0 && plainTrimmed) {
+    results = parsePlainInputs(plain);
+  }
+
+  if (results.length === 0 && customMeta?.url) {
+    const parsedMeta = parsePlainInput(customMeta.url);
+    if (parsedMeta) results = [parsedMeta];
+  }
+
+  if (results.length === 0) return [];
+
+  const mediaCount = results.filter((item) => item.type !== 'text').length;
+
+  return results.map((parsed) => {
+    if (parsed.error) return parsed;
+    if (parsed.url?.startsWith('blob:')) {
+      return { error: 'BLOB_URL_UNSUPPORTED', url: parsed.url, candidateUrls: [parsed.url] };
+    }
+    if (parsed.type === 'text') {
+      return parsed;
+    }
+
+    const candidateUrls = Array.from(
+      new Set([...(parsed.candidateUrls || []), ...candidates, parsed.url].filter(Boolean))
+    );
+
+    const matchesMeta =
+      customMeta &&
+      customMeta.width > 0 &&
+      customMeta.height > 0 &&
+      (mediaCount === 1 || candidateUrls.includes(customMeta.url));
+
+    if (matchesMeta) {
+      return {
+        ...parsed,
+        width: customMeta.width,
+        height: customMeta.height,
+        naturalWidth: customMeta.naturalWidth || parsed.naturalWidth || 0,
+        naturalHeight: customMeta.naturalHeight || parsed.naturalHeight || 0,
+        sourcePageUrl: customMeta.sourcePageUrl || parsed.sourcePageUrl || '',
+        candidateUrls,
+      };
+    }
+
+    return {
+      ...parsed,
+      candidateUrls,
+    };
+  });
+}
+
+/**
+ * Parse Drag & Drop or Clipboard DataTransfer into the primary descriptor.
+ */
+export async function parseDataTransfer(dataTransfer) {
+  const items = await parseDataTransferItems(dataTransfer);
+  return items[0] || null;
+}

@@ -1,6 +1,6 @@
 import { BoardStore } from './state.js';
 import { CanvasController, SNAP_SIZE, snapToGrid } from './canvas.js';
-import { parseDataTransferItems, parsePlainInput } from './parser.js';
+import { parseDataTransferItems, parsePlainInput, parsePlainInputs } from './parser.js';
 import { Renderer } from './renderer.js';
 import { InteractController } from './interact.js';
 import { ExtensionBridge } from './bridge.js';
@@ -34,6 +34,7 @@ const toastContainerEl = document.getElementById('toast-container');
 
 const MULTI_ITEM_GAP = 18;
 let pasteOffsetStep = 0;
+let activeAutoFlowBatchIds = [];
 
 function showToast(message, isError = false) {
   const toast = document.createElement('div');
@@ -67,7 +68,34 @@ const canvas = new CanvasController(viewportEl, worldEl, {
 
 const renderer = new Renderer(worldEl, store, {
   onNotify: (msg, isError) => showToast(msg, isError),
+  onItemAutoResize: (id, prevHeight, nextHeight) => {
+    const idx = activeAutoFlowBatchIds.indexOf(id);
+    if (idx === -1) return;
+    const deltaY = Math.round(nextHeight - prevHeight);
+    if (!deltaY) return;
+    const patches = [];
+    for (let i = idx + 1; i < activeAutoFlowBatchIds.length; i += 1) {
+      const target = store.getItem(activeAutoFlowBatchIds[i]);
+      if (target) {
+        patches.push({ id: target.id, patch: { y: target.y + deltaY } });
+      }
+    }
+    if (patches.length > 0) {
+      const updatedList = store.batchUpdateItems(patches, false);
+      for (const updated of updatedList) {
+        renderer.updateElementGeometry(updated);
+      }
+    }
+  },
 });
+
+worldEl.addEventListener(
+  'pointerdown',
+  () => {
+    activeAutoFlowBatchIds = [];
+  },
+  true
+);
 
 new InteractController(viewportEl, worldEl, store, canvas, renderer);
 
@@ -184,8 +212,16 @@ syncEmptyGuide();
 syncSnapButton();
 syncLayoutControls();
 
-function resolveInitialDimensions(descriptor) {
+function resolveInitialDimensions(descriptor, { isMultiBatch = false } = {}) {
   if (descriptor.width > 0 && descriptor.height > 0) {
+    if (isMultiBatch && descriptor.type === 'image' && descriptor.width > 480) {
+      const ratio = 480 / descriptor.width;
+      return {
+        width: 480,
+        height: Math.max(40, Math.round(descriptor.height * ratio)),
+        hasExplicitSize: false,
+      };
+    }
     return {
       width: Math.round(descriptor.width),
       height: Math.round(descriptor.height),
@@ -196,9 +232,13 @@ function resolveInitialDimensions(descriptor) {
     const text = descriptor.text || '';
     const lines = text.split(/\r?\n/);
     const maxLineLen = lines.reduce((max, line) => Math.max(max, line.length), 0);
-    const width = Math.min(380, Math.max(180, maxLineLen * 12 + 48));
+    const isLongText = isMultiBatch || text.length > 140 || lines.length >= 4;
+    const maxW = isLongText ? 480 : 380;
+    const minW = isMultiBatch ? 360 : 180;
+    const width = Math.min(maxW, Math.max(minW, maxLineLen * 12 + 48));
     const estLines = Math.max(lines.length, Math.ceil(text.length / Math.max(12, Math.floor((width - 36) / 11))));
-    const height = Math.min(240, Math.max(60, estLines * 26 + 30));
+    const maxH = isLongText ? 380 : 240;
+    const height = Math.min(maxH, Math.max(60, estLines * 26 + 30));
     return { width, height, hasExplicitSize: false };
   }
   if (descriptor.type === 'youtube') {
@@ -211,10 +251,17 @@ function resolveInitialDimensions(descriptor) {
   if (descriptor.type === 'video') {
     return { width: 480, height: 270, hasExplicitSize: false };
   }
+  if (isMultiBatch && descriptor.type === 'image') {
+    return { width: 480, height: 270, hasExplicitSize: false };
+  }
   return { width: 320, height: 240, hasExplicitSize: false };
 }
 
-function spawnItemFromDescriptor(descriptor, worldPoint, { alignTopLeft = false } = {}) {
+function spawnItemFromDescriptor(
+  descriptor,
+  worldPoint,
+  { alignTopLeft = false, isMultiBatch = false, maxAutoWidth = 0 } = {}
+) {
   if (!descriptor) {
     showToast(t('toast.unsupported'), true);
     return null;
@@ -224,7 +271,7 @@ function spawnItemFromDescriptor(descriptor, worldPoint, { alignTopLeft = false 
     return null;
   }
 
-  const { width, height, hasExplicitSize } = resolveInitialDimensions(descriptor);
+  const { width, height, hasExplicitSize } = resolveInitialDimensions(descriptor, { isMultiBatch });
   const rawX = alignTopLeft ? Math.round(worldPoint.x) : Math.round(worldPoint.x - width / 2);
   const rawY = alignTopLeft ? Math.round(worldPoint.y) : Math.round(worldPoint.y - height / 2);
   const useSnap = store.isSnapEnabled();
@@ -247,7 +294,7 @@ function spawnItemFromDescriptor(descriptor, worldPoint, { alignTopLeft = false 
   });
 
   if (!item) return null;
-  renderer.createItemElement(item, hasExplicitSize);
+  renderer.createItemElement(item, hasExplicitSize, { maxAutoWidth });
   renderer.setSelected(item.id);
   return item;
 }
@@ -255,12 +302,13 @@ function spawnItemFromDescriptor(descriptor, worldPoint, { alignTopLeft = false 
 function spawnMultipleDescriptors(descriptors, anchorPoint) {
   if (!Array.isArray(descriptors) || descriptors.length === 0) return [];
   if (descriptors.length === 1) {
+    activeAutoFlowBatchIds = [];
     const item = spawnItemFromDescriptor(descriptors[0], anchorPoint);
     return item ? [item] : [];
   }
 
   const created = [];
-  const firstDims = resolveInitialDimensions(descriptors[0]);
+  const firstDims = resolveInitialDimensions(descriptors[0], { isMultiBatch: true });
   const baseLeft = Math.round(anchorPoint.x - firstDims.width / 2);
   let cursorY = Math.round(anchorPoint.y - firstDims.height / 2);
 
@@ -268,13 +316,14 @@ function spawnMultipleDescriptors(descriptors, anchorPoint) {
     const item = spawnItemFromDescriptor(
       descriptor,
       { x: baseLeft, y: cursorY },
-      { alignTopLeft: true }
+      { alignTopLeft: true, isMultiBatch: true, maxAutoWidth: 480 }
     );
     if (item) {
       created.push(item);
       cursorY = item.y + item.height + MULTI_ITEM_GAP;
     }
   }
+  activeAutoFlowBatchIds = created.map((it) => it.id);
   return created;
 }
 
@@ -438,6 +487,7 @@ snapBtn.addEventListener('click', () => {
 });
 
 function runColumnLayout(cols) {
+  activeAutoFlowBatchIds = [];
   if (store.getItems().length === 0) {
     showToast(t('toast.layoutEmpty'));
     return;
@@ -533,14 +583,15 @@ urlFormEl.addEventListener('submit', (e) => {
   e.preventDefault();
   const raw = urlInputEl.value.trim();
   if (!raw) return;
-  const descriptor = parsePlainInput(raw);
+  const descriptors = parsePlainInputs(raw);
+  if (descriptors.length === 0) return;
   const center = canvas.getViewportCenterWorld();
   const offset = (pasteOffsetStep++ % 6) * MULTI_ITEM_GAP;
-  const created = spawnItemFromDescriptor(descriptor, {
+  const created = spawnMultipleDescriptors(descriptors, {
     x: center.x + offset,
     y: center.y + offset,
   });
-  if (created) {
+  if (created.length > 0) {
     urlPopoverEl.hidden = true;
     urlInputEl.value = '';
   }
@@ -548,6 +599,7 @@ urlFormEl.addEventListener('submit', (e) => {
 
 exportBtn.addEventListener('click', (e) => {
   e.stopPropagation();
+  renderer.clearInteractiveModes();
   urlPopoverEl.hidden = true;
   closeLayoutPopover();
   exportPopoverEl.hidden = !exportPopoverEl.hidden;
@@ -557,6 +609,7 @@ exportBtn.addEventListener('click', (e) => {
 exportPopoverEl.addEventListener('click', (e) => {
   const btn = e.target.closest?.('.export-option');
   if (!btn) return;
+  renderer.clearInteractiveModes();
   const format = btn.dataset.exportFormat;
   const dateTag = new Date().toISOString().slice(0, 10);
 

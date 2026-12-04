@@ -164,6 +164,17 @@ export class CanvasController {
     this.viewportEl.addEventListener(
       'wheel',
       (e) => {
+        if (!e.ctrlKey && !e.metaKey) {
+          const textBody = e.target?.closest?.('.board-text-body');
+          if (textBody && textBody.scrollHeight > textBody.clientHeight + 1) {
+            const canScrollDown =
+              e.deltaY > 0 && textBody.scrollTop + textBody.clientHeight < textBody.scrollHeight - 1;
+            const canScrollUp = e.deltaY < 0 && textBody.scrollTop > 1;
+            if (canScrollDown || canScrollUp) {
+              return;
+            }
+          }
+        }
         e.preventDefault();
         if (e.ctrlKey || e.metaKey) {
           const zoomFactor = Math.exp(-e.deltaY * 0.004);

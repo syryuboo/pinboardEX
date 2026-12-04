@@ -21,8 +21,10 @@ function buildYouTubeEmbedUrl(embedId, item) {
     loop: '1',
     playlist: embedId,
     enablejsapi: '1',
-    origin: window.location.origin,
   });
+  if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+    params.set('origin', window.location.origin);
+  }
   if (item.startSeconds > 0) {
     params.set('start', String(item.startSeconds));
   }
@@ -55,6 +57,95 @@ function fitWithinCap(naturalW, naturalH, maxWidth = 800) {
   };
 }
 
+const EDITABLE_BLOCK_TAGS = new Set([
+  'DIV',
+  'P',
+  'LI',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'BLOCKQUOTE',
+  'PRE',
+  'SECTION',
+  'ARTICLE',
+  'HEADER',
+  'FOOTER',
+  'TR',
+]);
+
+function hasFollowingContent(siblings, idx) {
+  for (let i = idx + 1; i < siblings.length; i += 1) {
+    const sibling = siblings[i];
+    if (sibling.nodeType === Node.ELEMENT_NODE) return true;
+    if (sibling.nodeType === Node.TEXT_NODE && sibling.nodeValue) return true;
+  }
+  return false;
+}
+
+/**
+ * Extract plain text from a contentEditable element while preserving Enter/div/p/br line breaks.
+ * @param {HTMLElement | null} rootEl
+ * @returns {string}
+ */
+export function extractEditableText(rootEl) {
+  if (!rootEl) return '';
+
+  const walkChildren = (container, isBlockContainer) => {
+    const children = Array.from(container.childNodes || []);
+    let out = '';
+    let hasPriorContent = false;
+    let prevEndedWithBreak = false;
+
+    for (let i = 0; i < children.length; i += 1) {
+      const node = children[i];
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = (node.nodeValue || '').replace(/\r\n?/g, '\n');
+        if (!text) continue;
+        out += text;
+        hasPriorContent = true;
+        prevEndedWithBreak = text.endsWith('\n');
+        continue;
+      }
+
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const tag = node.tagName ? node.tagName.toUpperCase() : '';
+
+      if (tag === 'BR') {
+        if (isBlockContainer && !hasFollowingContent(children, i)) {
+          continue;
+        }
+        out += '\n';
+        hasPriorContent = true;
+        prevEndedWithBreak = true;
+        continue;
+      }
+
+      if (EDITABLE_BLOCK_TAGS.has(tag)) {
+        if (hasPriorContent && !prevEndedWithBreak) {
+          out += '\n';
+        }
+        out += walkChildren(node, true);
+        hasPriorContent = true;
+        prevEndedWithBreak = false;
+        continue;
+      }
+
+      const inner = walkChildren(node, false);
+      if (!inner) continue;
+      out += inner;
+      hasPriorContent = true;
+      prevEndedWithBreak = inner.endsWith('\n');
+    }
+
+    return out;
+  };
+
+  return walkChildren(rootEl, true).replace(/\r\n?/g, '\n');
+}
+
 export class Renderer {
   /**
    * Renders frameless board items in #world and synchronizes media controls.
@@ -66,9 +157,12 @@ export class Renderer {
     this.worldEl = worldEl;
     this.store = store;
     this.onNotify = options.onNotify || (() => {});
+    this.onItemAutoResize = options.onItemAutoResize || (() => {});
     this.elements = new Map();
     this.explicitSizedIds = new Set();
+    this.autoMaxWidths = new Map();
     this.selectedId = null;
+    this._editCleanups = new Map();
 
     this._bindYouTubeMessageListener();
   }
@@ -118,9 +212,12 @@ export class Renderer {
     }
   }
 
-  createItemElement(item, hasExplicitSize = true) {
+  createItemElement(item, hasExplicitSize = true, options = {}) {
     if (hasExplicitSize) {
       this.explicitSizedIds.add(item.id);
+    }
+    if (options.maxAutoWidth > 0) {
+      this.autoMaxWidths.set(item.id, options.maxAutoWidth);
     }
 
     const root = document.createElement('div');
@@ -171,6 +268,7 @@ export class Renderer {
       this.elements.delete(id);
     }
     this.explicitSizedIds.delete(id);
+    this.autoMaxWidths.delete(id);
     if (this.selectedId === id) {
       this.selectedId = null;
     }
@@ -271,9 +369,12 @@ export class Renderer {
       const nh = img.naturalHeight || 0;
       if (!nw || !nh) return;
 
+      const current = this.store.getItem(item.id);
+      const prevHeight = current ? current.height : item.height;
       const patch = { naturalWidth: nw, naturalHeight: nh };
       if (!this.explicitSizedIds.has(item.id)) {
-        const fitted = fitWithinCap(nw, nh, 800);
+        const maxWidth = this.autoMaxWidths.get(item.id) || 800;
+        const fitted = fitWithinCap(nw, nh, maxWidth);
         patch.width = fitted.width;
         patch.height = fitted.height;
         this.explicitSizedIds.add(item.id);
@@ -281,6 +382,9 @@ export class Renderer {
       const updated = this.store.updateItem(item.id, patch, true);
       if (updated) {
         this.updateElementGeometry(updated);
+        if (updated.height !== prevHeight) {
+          this.onItemAutoResize(item.id, prevHeight, updated.height);
+        }
       }
     });
 
@@ -382,11 +486,16 @@ export class Renderer {
     if (!this.explicitSizedIds.has(item.id)) {
       requestAnimationFrame(() => {
         if (!root.isConnected) return;
-        const measuredHeight = Math.min(480, Math.max(56, Math.ceil(bodyEl.scrollHeight + 4)));
+        const current = this.store.getItem(item.id);
+        const prevHeight = current ? current.height : item.height;
+        const measuredHeight = Math.min(420, Math.max(56, Math.ceil(bodyEl.scrollHeight + 4)));
         this.explicitSizedIds.add(item.id);
         const updated = this.store.updateItem(item.id, { height: measuredHeight }, true);
         if (updated) {
           this.updateElementGeometry(updated);
+          if (updated.height !== prevHeight) {
+            this.onItemAutoResize(item.id, prevHeight, updated.height);
+          }
         }
       });
     }
@@ -434,10 +543,19 @@ export class Renderer {
       e.stopPropagation();
     };
 
+    const syncText = () => {
+      const rawText = extractEditableText(bodyEl);
+      const normalized = rawText.trim() ? rawText : '';
+      const current = this.store.getItem(id);
+      if (current && normalized !== current.text) {
+        this.store.updateItem(id, { text: normalized }, true);
+      }
+    };
+
     const onPaste = (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const plain = e.clipboardData?.getData('text/plain') || '';
+      const plain = (e.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
       if (!plain) return;
       const selection = window.getSelection();
       if (selection && selection.rangeCount > 0) {
@@ -452,17 +570,29 @@ export class Renderer {
       } else {
         bodyEl.textContent += plain;
       }
+      syncText();
+    };
+
+    const onInput = () => {
+      syncText();
+    };
+
+    const cleanup = () => {
+      bodyEl.removeEventListener('keydown', onKeyDown);
+      bodyEl.removeEventListener('paste', onPaste);
+      bodyEl.removeEventListener('input', onInput);
+      bodyEl.removeEventListener('blur', onBlur);
+      this._editCleanups.delete(id);
     };
 
     const onBlur = () => {
-      bodyEl.removeEventListener('keydown', onKeyDown);
-      bodyEl.removeEventListener('paste', onPaste);
-      bodyEl.removeEventListener('blur', onBlur);
       this.exitTextEditMode(id);
     };
 
+    this._editCleanups.set(id, cleanup);
     bodyEl.addEventListener('keydown', onKeyDown);
     bodyEl.addEventListener('paste', onPaste);
+    bodyEl.addEventListener('input', onInput);
     bodyEl.addEventListener('blur', onBlur);
   }
 
@@ -657,6 +787,9 @@ export class Renderer {
   }
 
   exitTextEditMode(id) {
+    const cleanup = this._editCleanups.get(id);
+    if (cleanup) cleanup();
+
     const root = this.elements.get(id);
     const item = this.store.getItem(id);
     if (!root) return;
@@ -667,11 +800,9 @@ export class Renderer {
     bodyEl.contentEditable = 'false';
     if (!item) return;
 
-    const rawText = bodyEl.textContent ?? '';
+    const rawText = extractEditableText(bodyEl);
     const normalized = rawText.trim() ? rawText : '';
-    if (!normalized) {
-      bodyEl.textContent = '';
-    }
+    bodyEl.textContent = normalized;
     if (normalized !== item.text) {
       this.store.updateItem(id, { text: normalized }, true);
     }

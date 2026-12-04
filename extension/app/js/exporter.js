@@ -50,10 +50,11 @@ function renderItemHtml(item, offsetX, offsetY) {
       style.textAlign === 'center' || style.textAlign === 'right' ? style.textAlign : 'left';
     const color = sanitizeCssValue(style.color, DEFAULT_TEXT_STYLE.color);
     const background = sanitizeCssValue(style.background, DEFAULT_TEXT_STYLE.background);
+    const normalizedText = String(item.text || '').replace(/\r\n?/g, '\n');
 
     return `<div class="board-item" data-type="text" style="${boxStyle}">
   <div class="board-item-content" style="border-radius:10px;background:${escapeAttr(background)};">
-    <div class="board-text-body" style="font-size:${fontSize}px;font-weight:${fontWeight};font-style:${fontStyle};text-align:${textAlign};color:${escapeAttr(color)};">${escapeHtml(item.text || '')}</div>
+    <div class="board-text-body" style="font-size:${fontSize}px;font-weight:${fontWeight};font-style:${fontStyle};text-align:${textAlign};color:${escapeAttr(color)};">${escapeHtml(normalizedText)}</div>
   </div>
 </div>`;
   }
@@ -196,11 +197,52 @@ export function exportBoardAsHtml(state, options = {}) {
         height: 100%;
         padding: 14px 18px;
         overflow: auto;
+        overscroll-behavior: contain;
         line-height: 1.6;
         letter-spacing: -0.01em;
         white-space: pre-wrap;
         word-break: break-word;
         overflow-wrap: anywhere;
+      }
+      .board-text-body::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      .board-text-body::-webkit-scrollbar-track {
+        background: transparent;
+        margin: 4px 0;
+      }
+      .board-text-body::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+      .board-text-body::-webkit-scrollbar-button {
+        display: none;
+        width: 0;
+        height: 0;
+      }
+      .board-text-body::-webkit-scrollbar-thumb {
+        background-color: rgba(255, 255, 255, 0.14);
+        border-radius: 999px;
+        border: 3px solid transparent;
+        background-clip: content-box;
+        min-height: 28px;
+      }
+      .board-item:hover .board-text-body::-webkit-scrollbar-thumb {
+        background-color: rgba(255, 255, 255, 0.28);
+      }
+      .board-text-body::-webkit-scrollbar-thumb:hover {
+        background-color: rgba(255, 255, 255, 0.46);
+        border-width: 2px;
+      }
+      .board-text-body::-webkit-scrollbar-thumb:active {
+        background-color: rgba(96, 165, 250, 0.72);
+        border-width: 2px;
+      }
+      @supports not selector(::-webkit-scrollbar) {
+        .board-text-body {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255, 255, 255, 0.26) transparent;
+        }
       }
       .item-open-chip {
         position: absolute;

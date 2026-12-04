@@ -70,6 +70,18 @@ export class InteractController {
         return;
       }
 
+      const textBody = e.target.closest?.('.board-text-body');
+      if (textBody && textBody.scrollHeight > textBody.clientHeight + 1) {
+        const rect = textBody.getBoundingClientRect();
+        const hitBand = Math.max(
+          12,
+          (textBody.offsetWidth - textBody.clientWidth) * this.canvas.camera.zoom
+        );
+        if (e.clientX >= rect.right - hitBand) {
+          return;
+        }
+      }
+
       e.preventDefault();
       e.stopPropagation();
       this._startDrag(e, itemEl, frontItem);

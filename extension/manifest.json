@@ -1,10 +1,29 @@
 {
   "manifest_version": 3,
-  "name": "Pinboard Companion",
-  "version": "0.1.0",
-  "description": "다른 탭의 이미지·동영상 실제 렌더링 크기를 캡처하고 Pinboard 무한 캔버스로 전송합니다.",
+  "name": "모아샷 - Pinboard",
+  "version": "1.2.0",
+  "description": "간단하게 쓰고 지우는 인스턴트 핀보드 — 모으고, 찍고, 비운다.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "모아샷 (Pinboard) 열기",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "app/index.html"
+  },
   "permissions": [
     "contextMenus",
+    "sidePanel",
     "storage",
     "tabs"
   ],

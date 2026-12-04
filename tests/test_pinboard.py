@@ -9,9 +9,9 @@ from pathlib import Path
 from urllib.request import urlopen
 
 PINBOARD_ROOT = Path(__file__).resolve().parents[1]
-APP_DIR = PINBOARD_ROOT / "app"
-JS_DIR = APP_DIR / "js"
 EXT_DIR = PINBOARD_ROOT / "extension"
+APP_DIR = EXT_DIR / "app"
+JS_DIR = APP_DIR / "js"
 
 if str(PINBOARD_ROOT) not in sys.path:
     sys.path.insert(0, str(PINBOARD_ROOT))
@@ -247,6 +247,112 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("exportBoardAsHtml", main_js)
         self.assertIn("exportPopoverEl", main_js)
         self.assertIn("'export.html'", i18n_js)
+
+    def test_text_box_newline_preservation(self) -> None:
+        renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+        exporter_js = (JS_DIR / "exporter.js").read_text(encoding="utf-8")
+
+        self.assertIn("export function extractEditableText", renderer_js)
+        self.assertIn("extractEditableText(bodyEl)", renderer_js)
+        self.assertNotIn("bodyEl.textContent ?? ''", renderer_js)
+        self.assertIn("bodyEl.textContent = normalized;", renderer_js)
+        self.assertIn("addEventListener('input', onInput)", renderer_js)
+        self.assertIn("renderer.clearInteractiveModes();", main_js)
+        self.assertIn("replace(/\\r\\n?/g, '\\n')", exporter_js)
+        self.assertIn("white-space: pre-wrap;", exporter_js)
+
+    def test_standalone_chrome_extension_ready(self) -> None:
+        manifest = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
+        action = manifest.get("action", {})
+        self.assertTrue(isinstance(action, dict) and "default_title" in action)
+        self.assertNotIn("default_popup", action)
+
+        icons = manifest.get("icons", {})
+        for size in ("16", "32", "48", "128"):
+            rel_icon = icons.get(size)
+            self.assertTrue(rel_icon, f"Missing icon for size {size}")
+            icon_path = EXT_DIR / rel_icon
+            self.assertTrue(icon_path.is_file(), f"Missing icon file: {icon_path}")
+            self.assertTrue(
+                icon_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"),
+                f"Invalid PNG header in {icon_path}",
+            )
+
+        index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
+        inline_script_bodies = re.findall(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script>", index_html, re.S | re.I)
+        self.assertEqual(inline_script_bodies, [], "MV3 forbids inline <script> bodies")
+        self.assertIsNone(
+            re.search(r"\son[a-z]+\s*=", index_html, re.I),
+            "MV3 forbids inline event handlers in index.html",
+        )
+
+        for entry in EXT_DIR.rglob("*"):
+            self.assertFalse(
+                entry.name.startswith((".", "_")),
+                f"Chrome Load unpacked rejects reserved dot/underscore entries: {entry}",
+            )
+
+        background_js = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+        bridge_js = (JS_DIR / "bridge.js").read_text(encoding="utf-8")
+        renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+
+        self.assertIn("chrome.action.onClicked", background_js)
+        self.assertIn("chrome.runtime.getURL('app/index.html')", background_js)
+        self.assertIn("!payload.url && !payload.text", background_js)
+        self.assertIn("chrome.runtime.sendMessage", bridge_js)
+        self.assertIn("chrome.runtime.onMessage", bridge_js)
+        self.assertIn("window.location.protocol === 'http:' || window.location.protocol === 'https:'", renderer_js)
+
+    def test_split_view_and_side_panel_fallback(self) -> None:
+        manifest = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
+        background_js = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+        styles_css = (APP_DIR / "styles.css").read_text(encoding="utf-8")
+
+        self.assertIn("sidePanel", manifest.get("permissions", []))
+        self.assertEqual(manifest.get("side_panel", {}).get("default_path"), "app/index.html")
+        self.assertIn("supportsNativeSplitView", background_js)
+        self.assertIn("splitWithTabId", background_js)
+        self.assertIn("chrome.sidePanel.open", background_js)
+        self.assertIn("setPanelBehavior", background_js)
+        self.assertIn("pinboard-open-sidepanel", background_js)
+        self.assertIn("pinboard-open-tab", background_js)
+        self.assertIn("chrome.runtime.sendMessage({ type: 'PUSH_ITEM', payload })", background_js)
+        self.assertIn("flex-wrap: wrap;", styles_css)
+        self.assertIn("@media (max-width: 680px)", styles_css)
+
+    def test_text_box_antigravity_scrollbar_style(self) -> None:
+        styles_css = (APP_DIR / "styles.css").read_text(encoding="utf-8")
+        exporter_js = (JS_DIR / "exporter.js").read_text(encoding="utf-8")
+        canvas_js = (JS_DIR / "canvas.js").read_text(encoding="utf-8")
+        interact_js = (JS_DIR / "interact.js").read_text(encoding="utf-8")
+
+        for content in (styles_css, exporter_js):
+            self.assertIn(".board-text-body::-webkit-scrollbar", content)
+            self.assertIn(".board-text-body::-webkit-scrollbar-thumb", content)
+            self.assertIn("background-clip: content-box;", content)
+            self.assertIn("border-radius: 999px;", content)
+            self.assertIn("overscroll-behavior: contain;", content)
+            self.assertIn("@supports not selector(::-webkit-scrollbar)", content)
+
+        self.assertIn("e.target?.closest?.('.board-text-body')", canvas_js)
+        self.assertIn("e.target.closest?.('.board-text-body')", interact_js)
+
+    def test_html_source_paste_preserves_text_and_image_order(self) -> None:
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+        renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+
+        self.assertIn("export function looksLikeHtmlSource", parser_js)
+        self.assertIn("export function parsePlainInputs", parser_js)
+        self.assertIn("'BUTTON'", parser_js)
+        self.assertIn("aria-hidden", parser_js)
+        self.assertIn("flushText()", parser_js)
+        self.assertIn("parsePlainInputs(plain)", parser_js)
+        self.assertIn("parsePlainInputs", main_js)
+        self.assertIn("onItemAutoResize", main_js)
+        self.assertIn("onItemAutoResize", renderer_js)
+        self.assertIn("autoMaxWidths", renderer_js)
 
 
 if __name__ == "__main__":

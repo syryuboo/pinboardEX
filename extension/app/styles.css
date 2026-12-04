@@ -174,6 +174,7 @@ body.is-interacting .board-item video {
   height: 100%;
   padding: 14px 18px;
   overflow: auto;
+  overscroll-behavior: contain;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
   font-size: 16px;
   line-height: 1.6;
@@ -183,6 +184,58 @@ body.is-interacting .board-item video {
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
+}
+
+/* Antigravity-style minimal floating pill scrollbar */
+.board-text-body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.board-text-body::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 4px 0;
+}
+
+.board-text-body::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.board-text-body::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.board-text-body::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  min-height: 28px;
+}
+
+.board-item:hover .board-text-body::-webkit-scrollbar-thumb,
+.board-item.selected .board-text-body::-webkit-scrollbar-thumb,
+.board-item.editing .board-text-body::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.28);
+}
+
+.board-text-body::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.46);
+  border-width: 2px;
+}
+
+.board-text-body::-webkit-scrollbar-thumb:active {
+  background-color: rgba(96, 165, 250, 0.72);
+  border-width: 2px;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .board-text-body {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.26) transparent;
+  }
 }
 
 .board-item.editing {
@@ -580,8 +633,11 @@ body.is-interacting .board-item video {
   position: fixed;
   right: 16px;
   bottom: 16px;
+  max-width: calc(100vw - 24px);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   padding: 6px 8px;
   border-radius: 12px;
@@ -783,4 +839,31 @@ body.is-interacting .board-item video {
 .toast.error {
   border-color: rgba(248, 113, 113, 0.5);
   color: #fecaca;
+}
+
+@media (max-width: 680px) {
+  #hud {
+    right: 10px;
+    bottom: 10px;
+    max-width: calc(100vw - 20px);
+    padding: 5px 6px;
+    gap: 3px;
+  }
+
+  .hud-btn {
+    padding: 5px 7px;
+    font-size: 11.5px;
+  }
+
+  .hud-divider {
+    display: none;
+  }
+
+  #url-popover,
+  #layout-popover,
+  #export-popover {
+    right: 10px;
+    bottom: 92px;
+    max-width: calc(100vw - 20px);
+  }
 }
