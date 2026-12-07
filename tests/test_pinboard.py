@@ -360,7 +360,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.4")
+        self.assertEqual(manifest.get("version"), "1.2.5")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -403,12 +403,11 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("fetchImageAsDataUrl", bridge_js)
         self.assertIn("export function computeCaptureBounds", exporter_js)
         self.assertIn("export async function exportBoardAsPngBlob", exporter_js)
-        self.assertIn('id="btn-capture"', index_html)
+        self.assertNotIn('id="btn-capture"', index_html)
         self.assertIn('data-export-format="png"', index_html)
         self.assertIn("captureBoardAsPng", main_js)
         self.assertIn("format === 'png'", main_js)
         for key in (
-            "btn.capture",
             "export.png",
             "toast.capturingPng",
             "toast.exportedPng",

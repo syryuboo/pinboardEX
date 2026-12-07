@@ -22,7 +22,6 @@ const layoutPopoverEl = document.getElementById('layout-popover');
 const layoutDirBtn = document.getElementById('btn-layout-direction');
 const layoutOptionBtns = Array.from(layoutPopoverEl.querySelectorAll('.layout-option'));
 const addUrlBtn = document.getElementById('btn-add-url');
-const captureBtn = document.getElementById('btn-capture');
 const urlPopoverEl = document.getElementById('url-popover');
 const urlFormEl = document.getElementById('url-form');
 const urlInputEl = document.getElementById('url-input');
@@ -176,8 +175,8 @@ async function captureBoardAsPng() {
   }
 
   isCapturingPng = true;
-  if (captureBtn) {
-    captureBtn.disabled = true;
+  if (exportBtn) {
+    exportBtn.disabled = true;
   }
   showToast(t('toast.capturingPng'));
 
@@ -197,8 +196,8 @@ async function captureBoardAsPng() {
     showToast(t('toast.captureError'), true);
   } finally {
     isCapturingPng = false;
-    if (captureBtn) {
-      captureBtn.disabled = false;
+    if (exportBtn) {
+      exportBtn.disabled = false;
     }
   }
 }
@@ -679,14 +678,6 @@ exportBtn.addEventListener('click', (e) => {
   closeLayoutPopover();
   exportPopoverEl.hidden = !exportPopoverEl.hidden;
   exportBtn.setAttribute('aria-expanded', exportPopoverEl.hidden ? 'false' : 'true');
-});
-
-captureBtn?.addEventListener('click', () => {
-  renderer.clearInteractiveModes();
-  urlPopoverEl.hidden = true;
-  closeLayoutPopover();
-  closeExportPopover();
-  captureBoardAsPng();
 });
 
 exportPopoverEl.addEventListener('click', (e) => {
