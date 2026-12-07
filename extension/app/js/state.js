@@ -10,7 +10,7 @@ export const EXPORT_CREDIT = {
 };
 
 const DEFAULT_CAMERA = { panX: 0, panY: 0, zoom: 1 };
-const DEFAULT_SETTINGS = { snapEnabled: true, layoutCols: null };
+const DEFAULT_SETTINGS = { snapEnabled: true, layoutCols: null, layoutDirection: 'horizontal' };
 export const DEFAULT_TEXT_STYLE = {
   fontSize: 16,
   fontWeight: 'normal',
@@ -24,6 +24,10 @@ const VALID_TYPES = new Set(['image', 'youtube', 'video', 'text']);
 function normalizeLayoutCols(value) {
   const num = Number(value);
   return Number.isInteger(num) && num >= 1 && num <= 10 ? num : null;
+}
+
+function normalizeLayoutDirection(value) {
+  return value === 'vertical' ? 'vertical' : 'horizontal';
 }
 
 function normalizeTextStyle(raw) {
@@ -50,6 +54,7 @@ function normalizeSettings(raw) {
   return {
     snapEnabled: settings.snapEnabled !== undefined ? Boolean(settings.snapEnabled) : true,
     layoutCols: normalizeLayoutCols(settings.layoutCols),
+    layoutDirection: normalizeLayoutDirection(settings.layoutDirection),
   };
 }
 
@@ -233,6 +238,20 @@ export class BoardStore {
     this.save(true);
     this._notify('settings');
     return this.getLayoutCols();
+  }
+
+  getLayoutDirection() {
+    return normalizeLayoutDirection(this.state.settings?.layoutDirection);
+  }
+
+  setLayoutDirection(direction) {
+    this.state.settings = {
+      ...normalizeSettings(this.state.settings),
+      layoutDirection: normalizeLayoutDirection(direction),
+    };
+    this.save(true);
+    this._notify('settings');
+    return this.getLayoutDirection();
   }
 
   reorderUnlockedItems(orderedUnlockedIds) {

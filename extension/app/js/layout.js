@@ -78,12 +78,57 @@ function computeTargetHeight(renderer, item, colWidth) {
 }
 
 /**
- * Pure placement calculation for a given item order across 1..3 columns.
+ * Pure placement calculation for a given item order across 1..10 columns.
+ * Supports horizontal (shortest-column masonry) and vertical (viewport-height column wrapping capped at cols).
  */
-export function computeLayoutPlacements({ orderedItems, cols, viewportWidth, renderer }) {
+export function computeLayoutPlacements({
+  orderedItems,
+  cols,
+  viewportWidth,
+  viewportHeight = 720,
+  direction = 'horizontal',
+  renderer,
+}) {
   const metrics = computeColumnMetrics(viewportWidth, cols);
-  const colYs = Array.from({ length: metrics.cols }, () => metrics.startY);
   const placements = [];
+
+  if (direction === 'vertical') {
+    const safeViewportHeight = Math.max(320, Number(viewportHeight) || 720);
+    const maxColumnBottom = Math.max(metrics.startY + 240, safeViewportHeight - 72);
+    let currentCol = 0;
+    let currentY = metrics.startY;
+    let colItemCount = 0;
+
+    for (const item of orderedItems) {
+      const width = metrics.colWidth;
+      const height = computeTargetHeight(renderer, item, width);
+
+      if (colItemCount > 0 && currentY + height > maxColumnBottom && currentCol < metrics.cols - 1) {
+        currentCol += 1;
+        currentY = metrics.startY;
+        colItemCount = 0;
+      }
+
+      const x = metrics.startX + currentCol * (metrics.colWidth + metrics.gap);
+      const y = currentY;
+
+      placements.push({
+        item,
+        x,
+        y,
+        width,
+        height,
+        col: currentCol,
+      });
+
+      currentY = y + height + metrics.gap;
+      colItemCount += 1;
+    }
+
+    return { metrics, placements };
+  }
+
+  const colYs = Array.from({ length: metrics.cols }, () => metrics.startY);
 
   for (const item of orderedItems) {
     let targetCol = 0;
@@ -114,12 +159,15 @@ export function computeLayoutPlacements({ orderedItems, cols, viewportWidth, ren
 }
 
 /**
- * Rearrange unlocked Pinboard items into 1, 2, or 3 proportional columns
- * using shortest-column masonry ordering, then optionally reset camera to 100%.
+ * Rearrange unlocked Pinboard items into 1..10 proportional columns
+ * using either horizontal masonry or vertical viewport-height flow,
+ * then optionally reset camera to 100%.
  */
 export function arrangeColumnsLayout({
   cols,
   viewportWidth,
+  viewportHeight = 720,
+  direction = 'horizontal',
   store,
   renderer,
   canvas,
@@ -157,6 +205,8 @@ export function arrangeColumnsLayout({
     orderedItems: ordered,
     cols,
     viewportWidth,
+    viewportHeight,
+    direction,
     renderer,
   });
 

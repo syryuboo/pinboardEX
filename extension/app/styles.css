@@ -773,10 +773,23 @@ body.is-interacting .board-item video {
   gap: 6px;
 }
 
-.layout-free-btn {
-  width: 100%;
+.layout-top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.layout-free-btn,
+.layout-dir-btn {
+  flex: 1;
   text-align: center;
   border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.layout-dir-btn.is-vertical {
+  background: rgba(96, 165, 250, 0.22);
+  color: #bfdbfe;
+  border-color: rgba(96, 165, 250, 0.35);
 }
 
 .layout-option-grid {

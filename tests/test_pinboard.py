@@ -360,13 +360,33 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.2")
+        self.assertEqual(manifest.get("version"), "1.2.3")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
         privacy_md = privacy_path.read_text(encoding="utf-8")
         self.assertIn("100% locally", privacy_md)
         self.assertIn("외부 서버", privacy_md)
+
+    def test_layout_direction_toggle_and_vertical_flow(self) -> None:
+        index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
+        state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
+        layout_js = (JS_DIR / "layout.js").read_text(encoding="utf-8")
+        interact_js = (JS_DIR / "interact.js").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn("layout-top-row", index_html)
+        self.assertIn("btn-layout-direction", index_html)
+        self.assertIn("layoutDirection", state_js)
+        self.assertIn("getLayoutDirection", state_js)
+        self.assertIn("setLayoutDirection", state_js)
+        self.assertIn("direction === 'vertical'", layout_js)
+        self.assertIn("maxColumnBottom", layout_js)
+        self.assertIn("currentCol < metrics.cols - 1", layout_js)
+        self.assertIn("viewportHeight: act.viewportHeight", interact_js)
+        self.assertIn("direction: act.direction", interact_js)
+        self.assertIn("btn.layoutDirHorizontal", i18n_js)
+        self.assertIn("btn.layoutDirVertical", i18n_js)
 
 
 if __name__ == "__main__":

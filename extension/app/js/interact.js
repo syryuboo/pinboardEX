@@ -172,7 +172,10 @@ export class InteractController {
   _startReorder(e, itemEl, item, cols, unlockedItems) {
     const orderedIds = unlockedItems.map((it) => it.id);
     const targetIndex = Math.max(0, orderedIds.indexOf(item.id));
-    const viewportWidth = this.viewportEl.getBoundingClientRect().width;
+    const rect = this.viewportEl.getBoundingClientRect();
+    const viewportWidth = rect.width;
+    const viewportHeight = rect.height;
+    const direction = this.store.getLayoutDirection();
 
     const placeholderEl = document.createElement('div');
     placeholderEl.className = 'reorder-placeholder';
@@ -185,6 +188,8 @@ export class InteractController {
       id: item.id,
       cols,
       viewportWidth,
+      viewportHeight,
+      direction,
       pointerId: e.pointerId,
       targetEl: itemEl,
       placeholderEl,
@@ -219,6 +224,8 @@ export class InteractController {
       orderedItems,
       cols: act.cols,
       viewportWidth: act.viewportWidth,
+      viewportHeight: act.viewportHeight,
+      direction: act.direction,
       renderer: this.renderer,
     });
     act.placements = placements;

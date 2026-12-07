@@ -19,6 +19,7 @@ const fitBtn = document.getElementById('btn-fit');
 const snapBtn = document.getElementById('btn-snap');
 const layoutBtn = document.getElementById('btn-layout');
 const layoutPopoverEl = document.getElementById('layout-popover');
+const layoutDirBtn = document.getElementById('btn-layout-direction');
 const layoutOptionBtns = Array.from(layoutPopoverEl.querySelectorAll('.layout-option'));
 const addUrlBtn = document.getElementById('btn-add-url');
 const urlPopoverEl = document.getElementById('url-popover');
@@ -161,10 +162,21 @@ function downloadTextFile(content, filename, mimeType) {
 
 function syncLayoutControls() {
   const cols = store.getLayoutCols();
+  const direction = store.getLayoutDirection();
   const activeLabel = cols ? formatColLabel(cols) : t('btn.layoutFree');
-  layoutBtn.textContent = `${t('btn.layout')} · ${activeLabel}`;
+  const dirArrow = cols ? (direction === 'vertical' ? ' ↕' : ' ↔') : '';
+  layoutBtn.textContent = `${t('btn.layout')} · ${activeLabel}${dirArrow}`;
   layoutBtn.classList.toggle('active', cols !== null);
   layoutBtn.setAttribute('aria-expanded', layoutPopoverEl.hidden ? 'false' : 'true');
+
+  if (layoutDirBtn) {
+    layoutDirBtn.dataset.layoutDirection = direction;
+    layoutDirBtn.textContent =
+      direction === 'vertical' ? t('btn.layoutDirVertical') : t('btn.layoutDirHorizontal');
+    layoutDirBtn.title = t('btn.layoutDirTitle');
+    layoutDirBtn.setAttribute('aria-pressed', direction === 'vertical' ? 'true' : 'false');
+    layoutDirBtn.classList.toggle('is-vertical', direction === 'vertical');
+  }
 
   for (const btn of layoutOptionBtns) {
     const rawVal = btn.dataset.layoutCols;
@@ -498,10 +510,12 @@ function runColumnLayout(cols) {
     return;
   }
   const preserveOrder = store.getLayoutCols() !== null;
-  const viewportWidth = viewportEl.getBoundingClientRect().width;
+  const rect = viewportEl.getBoundingClientRect();
   const result = arrangeColumnsLayout({
     cols,
-    viewportWidth,
+    viewportWidth: rect.width,
+    viewportHeight: rect.height,
+    direction: store.getLayoutDirection(),
     store,
     renderer,
     canvas,
@@ -526,6 +540,19 @@ layoutBtn.addEventListener('click', (e) => {
   closeExportPopover();
   layoutPopoverEl.hidden = !layoutPopoverEl.hidden;
   layoutBtn.setAttribute('aria-expanded', layoutPopoverEl.hidden ? 'false' : 'true');
+});
+
+layoutDirBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const nextDir = store.getLayoutDirection() === 'vertical' ? 'horizontal' : 'vertical';
+  store.setLayoutDirection(nextDir);
+  syncLayoutControls();
+  const currentCols = store.getLayoutCols();
+  if (currentCols !== null) {
+    runColumnLayout(currentCols);
+  } else {
+    showToast(nextDir === 'vertical' ? t('toast.layoutDirVertical') : t('toast.layoutDirHorizontal'));
+  }
 });
 
 layoutPopoverEl.addEventListener('click', (e) => {
