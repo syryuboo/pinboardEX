@@ -6,7 +6,7 @@ import { InteractController } from './interact.js';
 import { ExtensionBridge } from './bridge.js';
 import { arrangeColumnsLayout } from './layout.js';
 import { applyStaticTranslations, getLocale, refreshLocale, t } from './i18n.js';
-import { exportBoardAsHtml } from './exporter.js';
+import { exportBoardAsHtml, exportBoardAsPngBlob } from './exporter.js';
 
 const viewportEl = document.getElementById('viewport');
 const worldEl = document.getElementById('world');
@@ -22,6 +22,7 @@ const layoutPopoverEl = document.getElementById('layout-popover');
 const layoutDirBtn = document.getElementById('btn-layout-direction');
 const layoutOptionBtns = Array.from(layoutPopoverEl.querySelectorAll('.layout-option'));
 const addUrlBtn = document.getElementById('btn-add-url');
+const captureBtn = document.getElementById('btn-capture');
 const urlPopoverEl = document.getElementById('url-popover');
 const urlFormEl = document.getElementById('url-form');
 const urlInputEl = document.getElementById('url-input');
@@ -150,14 +151,56 @@ function closeExportPopover() {
   }
 }
 
-function downloadTextFile(content, filename, mimeType) {
-  const blob = new Blob([content], { type: mimeType });
+function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadTextFile(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  downloadBlob(blob, filename);
+}
+
+let isCapturingPng = false;
+
+async function captureBoardAsPng() {
+  if (isCapturingPng) return;
+  const state = store.getState();
+  if (!Array.isArray(state?.items) || state.items.length === 0) {
+    showToast(t('toast.captureEmpty'), true);
+    return;
+  }
+
+  isCapturingPng = true;
+  if (captureBtn) {
+    captureBtn.disabled = true;
+  }
+  showToast(t('toast.capturingPng'));
+
+  try {
+    const blob = await exportBoardAsPngBlob(state, {
+      fetchImageDataUrl: (url) => bridge.fetchImageAsDataUrl(url),
+      findVideoElement: (item) => {
+        const card = Array.from(worldEl.children).find((node) => node.dataset?.id === item.id);
+        return card ? card.querySelector('video') : null;
+      },
+    });
+    const dateTag = new Date().toISOString().slice(0, 10);
+    downloadBlob(blob, `pinboard-capture-${dateTag}.png`);
+    showToast(t('toast.exportedPng'));
+  } catch (err) {
+    console.error('[Pinboard] PNG capture failed:', err);
+    showToast(t('toast.captureError'), true);
+  } finally {
+    isCapturingPng = false;
+    if (captureBtn) {
+      captureBtn.disabled = false;
+    }
+  }
 }
 
 function syncLayoutControls() {
@@ -638,6 +681,14 @@ exportBtn.addEventListener('click', (e) => {
   exportBtn.setAttribute('aria-expanded', exportPopoverEl.hidden ? 'false' : 'true');
 });
 
+captureBtn?.addEventListener('click', () => {
+  renderer.clearInteractiveModes();
+  urlPopoverEl.hidden = true;
+  closeLayoutPopover();
+  closeExportPopover();
+  captureBoardAsPng();
+});
+
 exportPopoverEl.addEventListener('click', (e) => {
   const btn = e.target.closest?.('.export-option');
   if (!btn) return;
@@ -645,7 +696,11 @@ exportPopoverEl.addEventListener('click', (e) => {
   const format = btn.dataset.exportFormat;
   const dateTag = new Date().toISOString().slice(0, 10);
 
-  if (format === 'json') {
+  if (format === 'png') {
+    closeExportPopover();
+    captureBoardAsPng();
+    return;
+  } else if (format === 'json') {
     downloadTextFile(
       store.exportJSON(),
       `pinboard-backup-${dateTag}.json`,

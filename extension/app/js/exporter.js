@@ -292,3 +292,465 @@ ${embeddedJson}
 </html>
 `;
 }
+
+const DEFAULT_PNG_PADDING = 40;
+const DEFAULT_PNG_MAX_SCALE = 2;
+const DEFAULT_PNG_MAX_DIM = 8192;
+const DEFAULT_PNG_MAX_PIXELS = 40_000_000;
+const CANVAS_FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif';
+
+/**
+ * Compute world bounding box and clamped high-DPI pixel dimensions for PNG capture.
+ */
+export function computeCaptureBounds(items, options = {}) {
+  const padding = Number.isFinite(options.padding) ? options.padding : DEFAULT_PNG_PADDING;
+  const maxScale = Number.isFinite(options.maxScale) ? options.maxScale : DEFAULT_PNG_MAX_SCALE;
+  const maxDim = Number.isFinite(options.maxDim) ? options.maxDim : DEFAULT_PNG_MAX_DIM;
+  const maxPixels = Number.isFinite(options.maxPixels) ? options.maxPixels : DEFAULT_PNG_MAX_PIXELS;
+
+  const list = Array.isArray(items) ? items : [];
+  let minX = 0;
+  let minY = 0;
+  let stageW = 720;
+  let stageH = 420;
+
+  if (list.length > 0) {
+    minX = Infinity;
+    minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const item of list) {
+      const x = Number(item?.x) || 0;
+      const y = Number(item?.y) || 0;
+      const w = Math.max(20, Number(item?.width) || 20);
+      const h = Math.max(20, Number(item?.height) || 20);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + w);
+      maxY = Math.max(maxY, y + h);
+    }
+
+    stageW = Math.max(320, Math.ceil(maxX - minX + padding * 2));
+    stageH = Math.max(200, Math.ceil(maxY - minY + padding * 2));
+  }
+
+  const dimScale = Math.min(maxDim / stageW, maxDim / stageH);
+  const areaScale = Math.sqrt(maxPixels / (stageW * stageH));
+  const scale = Math.max(0.05, Math.min(maxScale, dimScale, areaScale));
+
+  const pixelW = Math.min(maxDim, Math.max(1, Math.floor(stageW * scale + 1e-6)));
+  const pixelH = Math.min(maxDim, Math.max(1, Math.floor(stageH * scale + 1e-6)));
+
+  return {
+    offsetX: minX - padding,
+    offsetY: minY - padding,
+    stageW,
+    stageH,
+    scale,
+    pixelW,
+    pixelH,
+  };
+}
+
+function drawRoundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r);
+  ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r);
+  ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
+}
+
+function wrapCanvasTextLines(ctx, text, maxWidth) {
+  const limit = Math.max(24, maxWidth);
+  const paragraphs = String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n');
+  const lines = [];
+
+  for (const para of paragraphs) {
+    if (!para) {
+      lines.push('');
+      continue;
+    }
+
+    let current = '';
+    const tokens = para.split(/(\s+)/);
+    for (const token of tokens) {
+      if (!token) continue;
+      const candidate = current + token;
+      if (ctx.measureText(candidate).width <= limit) {
+        current = candidate;
+        continue;
+      }
+
+      if (current.trimEnd()) {
+        lines.push(current.trimEnd());
+        current = '';
+      }
+
+      const trimmedToken = token.trimStart();
+      if (!trimmedToken) continue;
+
+      if (ctx.measureText(trimmedToken).width <= limit) {
+        current = trimmedToken;
+      } else {
+        let chunk = '';
+        for (const ch of trimmedToken) {
+          const nextChunk = chunk + ch;
+          if (chunk && ctx.measureText(nextChunk).width > limit) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk = nextChunk;
+          }
+        }
+        current = chunk;
+      }
+    }
+
+    if (current) {
+      lines.push(current.trimEnd());
+    }
+  }
+
+  return lines;
+}
+
+function loadImageElement(src, crossOrigin = null, timeoutMs = 10000) {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    if (crossOrigin) {
+      img.crossOrigin = crossOrigin;
+    }
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => finish(img.naturalWidth > 0 ? img : null);
+    img.onerror = () => finish(null);
+    img.src = src;
+  });
+}
+
+async function resolveCanvasImage(url, options = {}) {
+  const safeUrl = sanitizeUrl(url);
+  if (!safeUrl) return null;
+
+  if (safeUrl.startsWith('data:image/')) {
+    return loadImageElement(safeUrl);
+  }
+
+  if (typeof options.fetchImageDataUrl === 'function') {
+    try {
+      const dataUrl = await options.fetchImageDataUrl(safeUrl);
+      if (dataUrl) {
+        const img = await loadImageElement(dataUrl);
+        if (img) return img;
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  return loadImageElement(safeUrl, 'anonymous');
+}
+
+function tryCaptureVideoFrame(videoEl) {
+  if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+    return null;
+  }
+  try {
+    const tempCanvas = document.createElement('canvas');
+    tempCanvas.width = videoEl.videoWidth;
+    tempCanvas.height = videoEl.videoHeight;
+    const tempCtx = tempCanvas.getContext('2d');
+    if (!tempCtx) return null;
+    tempCtx.drawImage(videoEl, 0, 0, tempCanvas.width, tempCanvas.height);
+    // Verify canvas is untainted before copying to the main export canvas.
+    tempCanvas.toDataURL('image/png');
+    return tempCanvas;
+  } catch {
+    return null;
+  }
+}
+
+function truncateCanvasText(ctx, text, maxWidth) {
+  const str = String(text ?? '');
+  if (!str || maxWidth <= 12) return '';
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  const ellipsis = '…';
+  let out = '';
+  for (const ch of str) {
+    if (ctx.measureText(out + ch + ellipsis).width > maxWidth) break;
+    out += ch;
+  }
+  return out ? out + ellipsis : ellipsis;
+}
+
+function drawFallbackCard(ctx, box, badge, sublabel) {
+  const { x, y, width, height } = box;
+  ctx.save();
+  drawRoundedRect(ctx, x, y, width, height, 8);
+  ctx.fillStyle = '#1b1d24';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.stroke();
+  ctx.clip();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#e5e7eb';
+  ctx.font = `600 13px ${CANVAS_FONT_FAMILY}`;
+  const centerY = sublabel ? y + height / 2 - 9 : y + height / 2;
+  ctx.fillText(badge, x + width / 2, centerY);
+
+  if (sublabel && width > 60 && height > 44) {
+    ctx.fillStyle = '#9ca3af';
+    ctx.font = `400 11px ${CANVAS_FONT_FAMILY}`;
+    let display = sublabel;
+    try {
+      display = new URL(sublabel).hostname + new URL(sublabel).pathname;
+    } catch {
+      display = String(sublabel);
+    }
+    ctx.fillText(truncateCanvasText(ctx, display, width - 24), x + width / 2, centerY + 18);
+  }
+  ctx.restore();
+}
+
+function drawYouTubeCard(ctx, item, box, thumbImg) {
+  const { x, y, width, height } = box;
+  if (!thumbImg) {
+    drawFallbackCard(ctx, box, 'YouTube', item.url || item.embedId || '');
+    return;
+  }
+
+  ctx.save();
+  drawRoundedRect(ctx, x, y, width, height, 8);
+  ctx.clip();
+  ctx.drawImage(thumbImg, x, y, width, height);
+
+  // Play button overlay
+  const badgeW = Math.min(54, Math.max(32, width * 0.2));
+  const badgeH = Math.round(badgeW * 0.7);
+  const bx = x + (width - badgeW) / 2;
+  const by = y + (height - badgeH) / 2;
+  drawRoundedRect(ctx, bx, by, badgeW, badgeH, Math.min(10, badgeH * 0.28));
+  ctx.fillStyle = 'rgba(239, 68, 68, 0.92)';
+  ctx.fill();
+
+  const triSize = Math.max(6, badgeH * 0.28);
+  const cx = x + width / 2 + triSize * 0.14;
+  const cy = y + height / 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - triSize * 0.65, cy - triSize * 0.75);
+  ctx.lineTo(cx + triSize * 0.85, cy);
+  ctx.lineTo(cx - triSize * 0.65, cy + triSize * 0.75);
+  ctx.closePath();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTextCard(ctx, item, box) {
+  const { x, y, width, height } = box;
+  const style = item.textStyle || DEFAULT_TEXT_STYLE;
+  const fontSize = Math.min(64, Math.max(12, Math.round(Number(style.fontSize) || 16)));
+  const fontWeight = style.fontWeight === 'bold' ? 'bold' : 'normal';
+  const fontStyle = style.fontStyle === 'italic' ? 'italic' : 'normal';
+  const textAlign =
+    style.textAlign === 'center' || style.textAlign === 'right' ? style.textAlign : 'left';
+  const color = sanitizeCssValue(style.color, DEFAULT_TEXT_STYLE.color);
+  const background = sanitizeCssValue(style.background, DEFAULT_TEXT_STYLE.background);
+
+  ctx.save();
+  drawRoundedRect(ctx, x, y, width, height, 10);
+  ctx.fillStyle = background;
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.stroke();
+  ctx.clip();
+
+  const padX = 18;
+  const padY = 14;
+  const lineHeight = fontSize * 1.6;
+  ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = textAlign;
+
+  const lines = wrapCanvasTextLines(ctx, item.text || '', width - padX * 2);
+  let anchorX = x + padX;
+  if (textAlign === 'center') {
+    anchorX = x + width / 2;
+  } else if (textAlign === 'right') {
+    anchorX = x + width - padX;
+  }
+
+  let cursorY = y + padY;
+  const maxBottom = y + height - padY * 0.5;
+  for (const line of lines) {
+    if (cursorY > maxBottom) break;
+    ctx.fillText(line, anchorX, cursorY);
+    cursorY += lineHeight;
+  }
+  ctx.restore();
+}
+
+/**
+ * Render the full board layout (background, grid, cards, credit) onto a high-DPI canvas PNG Blob.
+ */
+export async function exportBoardAsPngBlob(state, options = {}) {
+  const exportedAt = options.exportedAt || new Date().toISOString();
+  const rawItems = Array.isArray(state?.items) ? [...state.items] : [];
+  const items = rawItems.sort((a, b) => (a.zIndex || 1) - (b.zIndex || 1));
+
+  const { offsetX, offsetY, stageW, stageH, scale, pixelW, pixelH } =
+    computeCaptureBounds(items, options);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = pixelW;
+  canvas.height = pixelH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context is unavailable.');
+  }
+
+  ctx.scale(scale, scale);
+
+  // 1. Background fill
+  ctx.fillStyle = '#111215';
+  ctx.fillRect(0, 0, stageW, stageH);
+
+  // 2. 30px dot grid aligned to world coordinates
+  const gridStep = 30;
+  const startDotX = ((-offsetX % gridStep) + gridStep) % gridStep;
+  const startDotY = ((-offsetY % gridStep) + gridStep) % gridStep;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+  ctx.beginPath();
+  for (let gx = startDotX; gx <= stageW; gx += gridStep) {
+    for (let gy = startDotY; gy <= stageH; gy += gridStep) {
+      ctx.moveTo(gx + 1.1, gy);
+      ctx.arc(gx, gy, 1.1, 0, Math.PI * 2);
+    }
+  }
+  ctx.fill();
+
+  // 3. Pre-load image/video assets cleanly before sequential z-order compositing
+  const preparedAssets = await Promise.all(
+    items.map(async (item) => {
+      if (item.type === 'text') return null;
+
+      if (item.type === 'youtube' && item.embedId) {
+        const safeId = encodeURIComponent(String(item.embedId));
+        const hq = await resolveCanvasImage(
+          `https://i.ytimg.com/vi/${safeId}/hqdefault.jpg`,
+          options
+        );
+        if (hq) return hq;
+        return resolveCanvasImage(`https://i.ytimg.com/vi/${safeId}/mqdefault.jpg`, options);
+      }
+
+      if (item.type === 'video') {
+        const videoEl =
+          typeof options.findVideoElement === 'function' ? options.findVideoElement(item) : null;
+        return tryCaptureVideoFrame(videoEl);
+      }
+
+      return resolveCanvasImage(item.url, options);
+    })
+  );
+
+  // 4. Draw cards in z-index order
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const box = {
+      x: Math.round((Number(item.x) || 0) - offsetX),
+      y: Math.round((Number(item.y) || 0) - offsetY),
+      width: Math.max(20, Math.round(Number(item.width) || 20)),
+      height: Math.max(20, Math.round(Number(item.height) || 20)),
+    };
+
+    if (item.type === 'text') {
+      drawTextCard(ctx, item, box);
+    } else if (item.type === 'youtube') {
+      drawYouTubeCard(ctx, item, box, preparedAssets[i]);
+    } else if (item.type === 'video') {
+      const frame = preparedAssets[i];
+      if (frame) {
+        ctx.save();
+        drawRoundedRect(ctx, box.x, box.y, box.width, box.height, 8);
+        ctx.clip();
+        ctx.drawImage(frame, box.x, box.y, box.width, box.height);
+        ctx.restore();
+      } else {
+        drawFallbackCard(ctx, box, 'VIDEO', item.url || '');
+      }
+    } else {
+      const img = preparedAssets[i];
+      if (img) {
+        ctx.save();
+        drawRoundedRect(ctx, box.x, box.y, box.width, box.height, 8);
+        ctx.clip();
+        ctx.drawImage(img, box.x, box.y, box.width, box.height);
+        ctx.restore();
+      } else {
+        drawFallbackCard(ctx, box, 'IMAGE', item.url || '');
+      }
+    }
+  }
+
+  // 5. Bottom-right credit pill matching HTML export
+  const creditText = `${EXPORT_CREDIT.app} · ${EXPORT_CREDIT.description} · ${EXPORT_CREDIT.author} (${EXPORT_CREDIT.license}) · ${exportedAt.slice(0, 10)}`;
+  ctx.save();
+  ctx.font = `500 11px ${CANVAS_FONT_FAMILY}`;
+  const maxPillW = Math.max(120, stageW - 28);
+  const label = truncateCanvasText(ctx, creditText, maxPillW - 20);
+  const textW = ctx.measureText(label).width;
+  const pillW = Math.min(maxPillW, textW + 20);
+  const pillH = 24;
+  const pillX = stageW - pillW - 14;
+  const pillY = stageH - pillH - 12;
+
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 8);
+  ctx.fillStyle = 'rgba(24, 26, 32, 0.86)';
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.stroke();
+
+  ctx.fillStyle = '#9ca3af';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, pillX + 10, pillY + pillH / 2 + 0.5);
+  ctx.restore();
+
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob) {
+          resolve(blob);
+        } else {
+          reject(new Error('Failed to encode PNG image.'));
+        }
+      },
+      'image/png'
+    );
+  });
+}

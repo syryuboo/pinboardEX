@@ -306,6 +306,51 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   await dispatchToBoardOrQueue(payload);
 });
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function fetchImageAsDataUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
+
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch(parsed.href, {
+      signal: controller.signal,
+      credentials: 'omit',
+      cache: 'force-cache',
+    });
+    if (!response.ok) return null;
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > 20 * 1024 * 1024) return null;
+    const rawMime = (response.headers.get('content-type') || 'image/png').split(';')[0].trim().toLowerCase();
+    const mime = rawMime.startsWith('image/') ? rawMime : 'image/png';
+    return `data:${mime};base64,${arrayBufferToBase64(buffer)}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || !message.type) return false;
 
@@ -321,6 +366,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.type === 'DRAIN_PENDING') {
     drainPendingItems().then((items) => sendResponse({ items }));
+    return true;
+  }
+
+  if (message.type === 'FETCH_IMAGE_DATA_URL') {
+    fetchImageAsDataUrl(message.url).then((dataUrl) => sendResponse({ dataUrl }));
     return true;
   }
 

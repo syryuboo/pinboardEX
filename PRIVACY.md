@@ -17,7 +17,7 @@
 - External media URLs or embeds (such as images, videos, or YouTube links you choose to pin) are loaded directly by your browser when you view your board.
 
 ### 3. Permissions Used & Why
-- **`http://*/*` & `https://*/*` (`content-capture.js`)**: Reads the source URL and rendered dimensions (`getBoundingClientRect`) only for the specific image, video, link, or selected text that you explicitly drag onto Pinboard or right-click to send.
+- **`http://*/*` & `https://*/*` (`content-capture.js` & `host_permissions`)**: `content-capture.js` reads the source URL and rendered dimensions (`getBoundingClientRect`) only for the specific image, video, link, or selected text that you explicitly drag onto Pinboard or right-click to send. `host_permissions` is used solely by the local extension service worker (`background.js`) to fetch pinned image bytes cleanly (without CORS taint) when you trigger a PNG capture.
 - **`contextMenus`**: Adds right-click menu options to send images, links/videos, or selected text to Pinboard, and right-click options on the toolbar icon to open Pinboard in the Side Panel or a new tab.
 - **`sidePanel`**: Displays the Pinboard canvas in Chrome's Side Panel alongside the page you are browsing.
 - **`storage`**: Temporarily passes dragged element dimensions (`chrome.storage.session`) and queues items added via context menu (`chrome.storage.local`) on your device until the board opens.
@@ -44,7 +44,7 @@
 - 보드에 모은 항목, 레이아웃 설정, 탭 간 드래그/우클릭 메뉴 전달용 임시 데이터는 사용자 기기 내부(`localStorage`, `chrome.storage.local`, `chrome.storage.session`)에만 저장됩니다.
 
 ### 3. 요청 권한 및 사용 목적
-- **`http://*/*`, `https://*/*` (`content-capture.js`)**: 사용자가 직접 드래그하거나 우클릭한 이미지·동영상·링크·선택 텍스트의 URL 및 화면 렌더링 크기(`getBoundingClientRect`)만 읽는 데 사용됩니다.
+- **`http://*/*`, `https://*/*` (`content-capture.js` 및 `host_permissions`)**: `content-capture.js`는 사용자가 직접 드래그하거나 우클릭한 이미지·동영상·링크·선택 텍스트의 URL 및 화면 렌더링 크기(`getBoundingClientRect`)만 읽는 데 사용됩니다. `host_permissions`는 사용자가 PNG 화면 캡처를 실행할 때 핀보드의 이미지를 CORS 제한 없이 로컬 서비스 워커(`background.js`)에서 직접 읽어오는 용도로만 사용됩니다.
 - **`contextMenus`**: 웹페이지 우클릭 메뉴("모아샷에 이미지/링크·동영상/텍스트 추가") 및 확장 아이콘 우클릭 메뉴 제공에 사용됩니다.
 - **`sidePanel`**: 보고 있는 웹페이지 옆 Chrome 사이드 패널에서 보드를 바로 열기 위해 사용됩니다.
 - **`storage`**: 탭 간 드래그 크기 정보 및 보드 오픈 전 대기 항목을 사용자 기기 내에 임시 저장하기 위해 사용됩니다.

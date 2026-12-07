@@ -671,6 +671,11 @@ body.is-interacting .board-item video {
   background: rgba(255, 255, 255, 0.12);
 }
 
+.hud-btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
 .hud-btn.active {
   background: rgba(96, 165, 250, 0.22);
   color: #bfdbfe;

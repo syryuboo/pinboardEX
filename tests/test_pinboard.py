@@ -360,7 +360,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.3")
+        self.assertEqual(manifest.get("version"), "1.2.4")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -387,6 +387,37 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("direction: act.direction", interact_js)
         self.assertIn("btn.layoutDirHorizontal", i18n_js)
         self.assertIn("btn.layoutDirVertical", i18n_js)
+
+    def test_png_capture_feature(self) -> None:
+        manifest = json.loads((EXT_DIR / "manifest.json").read_text(encoding="utf-8"))
+        background_js = (EXT_DIR / "background.js").read_text(encoding="utf-8")
+        bridge_js = (JS_DIR / "bridge.js").read_text(encoding="utf-8")
+        exporter_js = (JS_DIR / "exporter.js").read_text(encoding="utf-8")
+        index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+        privacy_md = (PINBOARD_ROOT / "PRIVACY.md").read_text(encoding="utf-8")
+
+        self.assertEqual(manifest.get("host_permissions"), ["http://*/*", "https://*/*"])
+        self.assertIn("FETCH_IMAGE_DATA_URL", background_js)
+        self.assertIn("fetchImageAsDataUrl", bridge_js)
+        self.assertIn("export function computeCaptureBounds", exporter_js)
+        self.assertIn("export async function exportBoardAsPngBlob", exporter_js)
+        self.assertIn('id="btn-capture"', index_html)
+        self.assertIn('data-export-format="png"', index_html)
+        self.assertIn("captureBoardAsPng", main_js)
+        self.assertIn("format === 'png'", main_js)
+        for key in (
+            "btn.capture",
+            "export.png",
+            "toast.capturingPng",
+            "toast.exportedPng",
+            "toast.captureEmpty",
+            "toast.captureError",
+        ):
+            self.assertEqual(i18n_js.count(f"'{key}':"), 4, msg=f"Missing locale entries for {key}")
+        self.assertIn("host_permissions", privacy_md)
+        self.assertIn("PNG", privacy_md)
 
 
 if __name__ == "__main__":

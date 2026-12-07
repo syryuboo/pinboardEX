@@ -103,6 +103,46 @@ export class ExtensionBridge {
     });
   }
 
+  fetchImageAsDataUrl(url, timeoutMs = 10000) {
+    if (!url || typeof url !== 'string') return Promise.resolve(null);
+    if (url.startsWith('data:')) return Promise.resolve(url);
+
+    if (this.isNativeExtension) {
+      return new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        }, timeoutMs);
+        try {
+          chrome.runtime.sendMessage(
+            { type: 'FETCH_IMAGE_DATA_URL', url },
+            (response) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              if (chrome.runtime.lastError || !response || !response.dataUrl) {
+                resolve(null);
+                return;
+              }
+              resolve(response.dataUrl);
+            }
+          );
+        } catch {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(null);
+          }
+        }
+      });
+    }
+
+    return Promise.resolve(null);
+  }
+
   _bindMessages() {
     if (this.isNativeExtension) {
       if (chrome.runtime.onMessage) {
