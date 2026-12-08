@@ -6,7 +6,7 @@ import { InteractController } from './interact.js';
 import { ExtensionBridge } from './bridge.js';
 import { arrangeColumnsLayout } from './layout.js';
 import { applyStaticTranslations, getLocale, refreshLocale, t } from './i18n.js';
-import { exportBoardAsHtml, exportBoardAsPngBlob } from './exporter.js';
+import { exportBoardAsHtml, exportBoardAsPngBlob, formatLocalTimestamp } from './exporter.js';
 
 const viewportEl = document.getElementById('viewport');
 const worldEl = document.getElementById('world');
@@ -182,13 +182,14 @@ async function captureBoardAsPng() {
 
   try {
     const blob = await exportBoardAsPngBlob(state, {
+      lang: getLocale(),
       fetchImageDataUrl: (url) => bridge.fetchImageAsDataUrl(url),
       findVideoElement: (item) => {
         const card = Array.from(worldEl.children).find((node) => node.dataset?.id === item.id);
         return card ? card.querySelector('video') : null;
       },
     });
-    const dateTag = new Date().toISOString().slice(0, 10);
+    const dateTag = formatLocalTimestamp();
     downloadBlob(blob, `pinboard-capture-${dateTag}.png`);
     showToast(t('toast.exportedPng'));
   } catch (err) {
@@ -685,7 +686,7 @@ exportPopoverEl.addEventListener('click', (e) => {
   if (!btn) return;
   renderer.clearInteractiveModes();
   const format = btn.dataset.exportFormat;
-  const dateTag = new Date().toISOString().slice(0, 10);
+  const dateTag = formatLocalTimestamp();
 
   if (format === 'png') {
     closeExportPopover();

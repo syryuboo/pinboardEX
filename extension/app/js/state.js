@@ -1,13 +1,25 @@
-import { t } from './i18n.js';
+import { getLocale, t } from './i18n.js';
 
 export const STORAGE_KEY = 'pinboard:v1:state';
 export const EXPORT_CREDIT = {
-  app: 'Pinboard',
+  app: 'MoA-Pinboard',
+  appKo: '모아샷-Pinboard',
   description: 'Infinite Frameless Media Canvas',
-  author: 'Pinboard Studio',
+  author: '508 Studio',
   license: 'MIT',
   poweredBy: 'Antigravity',
 };
+
+export function getExportCredit(lang = getLocale()) {
+  const isKorean = String(lang || '').toLowerCase().startsWith('ko');
+  return {
+    app: isKorean ? EXPORT_CREDIT.appKo : EXPORT_CREDIT.app,
+    description: EXPORT_CREDIT.description,
+    author: EXPORT_CREDIT.author,
+    license: EXPORT_CREDIT.license,
+    poweredBy: EXPORT_CREDIT.poweredBy,
+  };
+}
 
 const DEFAULT_CAMERA = { panX: 0, panY: 0, zoom: 1 };
 const DEFAULT_SETTINGS = { snapEnabled: true, layoutCols: null, layoutDirection: 'horizontal' };
@@ -387,7 +399,7 @@ export class BoardStore {
     return JSON.stringify(
       {
         credit: {
-          ...EXPORT_CREDIT,
+          ...getExportCredit(),
           exportedAt: new Date().toISOString(),
         },
         ...this.state,

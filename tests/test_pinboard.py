@@ -225,11 +225,18 @@ class PinboardPrototypeTests(unittest.TestCase):
     def test_layout_popover_10_cols_and_export_credit(self) -> None:
         state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
         layout_js = (JS_DIR / "layout.js").read_text(encoding="utf-8")
+        exporter_js = (JS_DIR / "exporter.js").read_text(encoding="utf-8")
         i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
         main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
 
         self.assertIn("EXPORT_CREDIT", state_js)
+        self.assertIn("MoA-Pinboard", state_js)
+        self.assertIn("모아샷-Pinboard", state_js)
+        self.assertIn("508 Studio", state_js)
+        self.assertIn("getExportCredit", state_js)
         self.assertIn("credit:", state_js)
+        self.assertIn("getExportCredit", exporter_js)
+        self.assertIn("lang: getLocale()", main_js)
         self.assertIn("num <= 10", state_js)
         self.assertIn("Math.min(10,", layout_js)
         self.assertIn("'btn.layout'", i18n_js)
@@ -241,10 +248,12 @@ class PinboardPrototypeTests(unittest.TestCase):
         i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
 
         self.assertIn("exportBoardAsHtml", exporter_js)
+        self.assertIn("export function formatLocalTimestamp", exporter_js)
         self.assertIn("escapeHtml", exporter_js)
         self.assertIn("EXPORT_CREDIT", exporter_js)
         self.assertIn("pinboard-credit", exporter_js)
         self.assertIn("exportBoardAsHtml", main_js)
+        self.assertIn("formatLocalTimestamp()", main_js)
         self.assertIn("exportPopoverEl", main_js)
         self.assertIn("'export.html'", i18n_js)
 
@@ -360,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.6")
+        self.assertEqual(manifest.get("version"), "1.2.7")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")

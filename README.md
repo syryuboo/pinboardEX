@@ -31,7 +31,7 @@ python3 pinboard/server.py --host 0.0.0.0 --port 8787
 
 - **미디어 및 텍스트 추가**:
   - 다른 창/탭에서 이미지, YouTube 링크, 또는 드래그한 텍스트를 보드로 드래그 앤 드랍 (텍스트는 외부 서식을 제거하고 Pinboard 기본 스타일로 표시)
-  - 클립보드 붙여넣기(`Cmd/Ctrl + V`) 또는 하단 `+ 추가` 버튼으로 URL/텍스트 직접 입력
+  - 클립보드 붙여넣기(`Cmd/Ctrl + V`) 또는 하단 `+ 추가` 버튼으로 URL/텍스트 직접 입력 (쉼표/줄바꿈으로 다수 URL 일괄 입력 지원)
   - 단축키 `T` 또는 빈 화면 더블클릭으로 새 텍스트 박스 생성 후 바로 입력
   - (확장 설치 시) 다른 페이지에서 이미지/링크/선택 텍스트 우클릭 → **Pinboard에 이미지/링크·동영상/텍스트 추가**
 - **무한 캔버스 이동/확대**:
@@ -52,6 +52,10 @@ python3 pinboard/server.py --host 0.0.0.0 --port 8787
 - **전체 레이아웃 PNG 캡처 및 데이터 백업/내보내기**:
   - 우측 하단 `내보내기` → **PNG 이미지 (`.png`)**로 현재 보드 전체 레이아웃(도트 그리드 배경, 카드, 하단 크레딧 배지 포함)을 고해상도(`최대 2x`, 최대 `8192px` / `40M px` 제한) PNG 이미지로 저장할 수 있습니다. 확장 프로그램 모드에서는 서비스 워커(`background.js`)를 통해 외부 이미지를 CORS 제한 없이 직접 불러와 캔버스에 합성합니다.
   - 우측 하단 `내보내기` 버튼에서 **JSON 백업(`.json`)** 또는 단독 열람 가능한 **HTML 페이지(`.html`)** 형식을 선택해 저장할 수 있으며, 모든 내보내기 형식에는 앱 크레딧 정보가 포함됩니다 (`불러오기`로 JSON 복원 가능).
+  - **파일명 저장 규칙 (로컬 시간 `YYMMDD_HHmmss` 기준)**:
+    - PNG 캡처: `pinboard-capture-YYMMDD_HHmmss.png` (예: `pinboard-capture-261208_093837.png`)
+    - JSON 백업: `pinboard-backup-YYMMDD_HHmmss.json`
+    - HTML 페이지: `pinboard-export-YYMMDD_HHmmss.html`
 - **다국어 UI 지원**: 브라우저 언어 설정(`navigator.languages`)에 따라 초기 안내화면, 버튼 레이블·툴팁, 카드 툴바, 알림 메시지가 `한국어(ko)`, `English(en)`, `日本語(ja)`, `中文(zh)` 중 하나로 자동 표시됩니다 (미지원 언어는 `en` Fallback, URL에 `?lang=en` / `?lang=ko` / `?lang=ja` / `?lang=zh` 쿼리로 강제 전환 테스트 가능).
 
 ## 테스트 실행

@@ -1,4 +1,19 @@
-import { DEFAULT_TEXT_STYLE, EXPORT_CREDIT } from './state.js';
+import { DEFAULT_TEXT_STYLE, EXPORT_CREDIT, getExportCredit } from './state.js';
+
+/**
+ * Format a Date in local time as YYMMDD_HHmmss for export filenames.
+ */
+export function formatLocalTimestamp(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  const yy = pad(d.getFullYear() % 100);
+  const mm = pad(d.getMonth() + 1);
+  const dd = pad(d.getDate());
+  const hh = pad(d.getHours());
+  const mi = pad(d.getMinutes());
+  const ss = pad(d.getSeconds());
+  return `${yy}${mm}${dd}_${hh}${mi}${ss}`;
+}
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -100,8 +115,9 @@ function renderItemHtml(item, offsetX, offsetY) {
  */
 export function exportBoardAsHtml(state, options = {}) {
   const exportedAt = options.exportedAt || new Date().toISOString();
-  const title = options.title || `${EXPORT_CREDIT.app} Export (${exportedAt.slice(0, 10)})`;
   const lang = options.lang || 'en';
+  const credit = getExportCredit(lang);
+  const title = options.title || `${credit.app} Export (${exportedAt.slice(0, 10)})`;
   const items = Array.isArray(state?.items) ? [...state.items] : [];
   items.sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
 
@@ -131,7 +147,7 @@ export function exportBoardAsHtml(state, options = {}) {
   const itemsHtml = items.map((item) => renderItemHtml(item, offsetX, offsetY)).join('\n');
 
   const creditPayload = {
-    ...EXPORT_CREDIT,
+    ...credit,
     exportedAt,
   };
   const embeddedJson = JSON.stringify({ credit: creditPayload, ...state }, null, 2).replace(
@@ -144,8 +160,8 @@ export function exportBoardAsHtml(state, options = {}) {
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="generator" content="${escapeAttr(EXPORT_CREDIT.app)} (${escapeAttr(EXPORT_CREDIT.poweredBy)})" />
-    <meta name="author" content="${escapeAttr(EXPORT_CREDIT.author)}" />
+    <meta name="generator" content="${escapeAttr(credit.app)} (${escapeAttr(credit.poweredBy)})" />
+    <meta name="author" content="${escapeAttr(credit.author)}" />
     <title>${escapeHtml(title)}</title>
     <style>
       *, *::before, *::after { box-sizing: border-box; }
@@ -283,7 +299,7 @@ export function exportBoardAsHtml(state, options = {}) {
 ${itemsHtml}
     </main>
     <footer class="pinboard-credit">
-      <strong>${escapeHtml(EXPORT_CREDIT.app)}</strong> · ${escapeHtml(EXPORT_CREDIT.description)} · ${escapeHtml(EXPORT_CREDIT.author)} (${escapeHtml(EXPORT_CREDIT.license)}) · ${escapeHtml(exportedAt.slice(0, 10))}
+      <strong>${escapeHtml(credit.app)}</strong> · ${escapeHtml(credit.description)} · ${escapeHtml(credit.author)} (${escapeHtml(credit.license)}) · ${escapeHtml(exportedAt.slice(0, 10))}
     </footer>
     <script type="application/json" id="pinboard-data">
 ${embeddedJson}
@@ -717,7 +733,8 @@ export async function exportBoardAsPngBlob(state, options = {}) {
   }
 
   // 5. Bottom-right credit pill matching HTML export
-  const creditText = `${EXPORT_CREDIT.app} · ${EXPORT_CREDIT.description} · ${EXPORT_CREDIT.author} (${EXPORT_CREDIT.license}) · ${exportedAt.slice(0, 10)}`;
+  const credit = getExportCredit(options.lang);
+  const creditText = `${credit.app} · ${credit.description} · ${credit.author} (${credit.license}) · ${exportedAt.slice(0, 10)}`;
   ctx.save();
   ctx.font = `500 11px ${CANVAS_FONT_FAMILY}`;
   const maxPillW = Math.max(120, stageW - 28);
