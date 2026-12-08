@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
 import { DEFAULT_TEXT_STYLE } from './state.js';
+import { hasMarkdownTable, parseMarkdownBlocks } from './markdown.js';
 
 const TEXT_COLOR_SWATCHES = ['#f3f4f6', '#fde047', '#93c5fd', '#86efac', '#fca5a5'];
 const BG_COLOR_SWATCHES = [
@@ -283,8 +284,8 @@ export class Renderer {
       this._applyTextStyle(el, item);
       if (!el.classList.contains('editing')) {
         const bodyEl = el.querySelector('.board-text-body');
-        if (bodyEl && bodyEl.textContent !== (item.text || '')) {
-          bodyEl.textContent = item.text || '';
+        if (bodyEl && bodyEl.dataset.rawText !== (item.text || '')) {
+          this._renderTextBodyView(bodyEl, item.text || '');
         }
       }
     }
@@ -476,11 +477,71 @@ export class Renderer {
     content.appendChild(shield);
   }
 
+  _renderTextBodyView(bodyEl, rawText) {
+    const text = String(rawText ?? '');
+    bodyEl.dataset.rawText = text;
+    if (!hasMarkdownTable(text)) {
+      bodyEl.classList.remove('has-md-table');
+      bodyEl.textContent = text;
+      return;
+    }
+
+    bodyEl.classList.add('has-md-table');
+    bodyEl.textContent = '';
+    const blocks = parseMarkdownBlocks(text);
+    for (const block of blocks) {
+      if (block.type === 'text') {
+        const textBlock = document.createElement('div');
+        textBlock.className = 'md-text-block';
+        textBlock.textContent = block.text;
+        bodyEl.appendChild(textBlock);
+        continue;
+      }
+
+      const wrap = document.createElement('div');
+      wrap.className = 'md-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'md-table';
+
+      const thead = document.createElement('thead');
+      const headTr = document.createElement('tr');
+      block.headers.forEach((cellText, colIdx) => {
+        const th = document.createElement('th');
+        th.textContent = cellText;
+        const align = block.alignments?.[colIdx];
+        if (align === 'center' || align === 'right') {
+          th.style.textAlign = align;
+        }
+        headTr.appendChild(th);
+      });
+      thead.appendChild(headTr);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const row of block.rows) {
+        const tr = document.createElement('tr');
+        row.forEach((cellText, colIdx) => {
+          const td = document.createElement('td');
+          td.textContent = cellText;
+          const align = block.alignments?.[colIdx];
+          if (align === 'center' || align === 'right') {
+            td.style.textAlign = align;
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      bodyEl.appendChild(wrap);
+    }
+  }
+
   _buildTextContent(root, content, item) {
     const bodyEl = document.createElement('div');
     bodyEl.className = 'board-text-body';
     bodyEl.dataset.placeholder = t('text.placeholder');
-    bodyEl.textContent = item.text || '';
+    this._renderTextBodyView(bodyEl, item.text || '');
     content.appendChild(bodyEl);
 
     if (!this.explicitSizedIds.has(item.id)) {
@@ -488,9 +549,23 @@ export class Renderer {
         if (!root.isConnected) return;
         const current = this.store.getItem(item.id);
         const prevHeight = current ? current.height : item.height;
-        const measuredHeight = Math.min(420, Math.max(56, Math.ceil(bodyEl.scrollHeight + 4)));
+        const isTable = hasMarkdownTable(current?.text ?? item.text ?? '');
+        const measuredHeight = Math.min(
+          isTable ? 520 : 420,
+          Math.max(56, Math.ceil(bodyEl.scrollHeight + 4))
+        );
+        const patch = { height: measuredHeight };
+        if (isTable && current) {
+          const measuredWidth = Math.min(
+            720,
+            Math.max(current.width, Math.ceil(bodyEl.scrollWidth + 8))
+          );
+          if (measuredWidth > current.width) {
+            patch.width = measuredWidth;
+          }
+        }
         this.explicitSizedIds.add(item.id);
-        const updated = this.store.updateItem(item.id, { height: measuredHeight }, true);
+        const updated = this.store.updateItem(item.id, patch, true);
         if (updated) {
           this.updateElementGeometry(updated);
           if (updated.height !== prevHeight) {
@@ -511,6 +586,9 @@ export class Renderer {
     if (!bodyEl) return;
 
     root.classList.add('editing');
+    bodyEl.classList.remove('has-md-table');
+    bodyEl.textContent = item.text || '';
+    bodyEl.dataset.rawText = item.text || '';
     bodyEl.contentEditable = 'true';
     bodyEl.focus();
 
@@ -803,6 +881,7 @@ export class Renderer {
     const rawText = extractEditableText(bodyEl);
     const normalized = rawText.trim() ? rawText : '';
     bodyEl.textContent = normalized;
+    this._renderTextBodyView(bodyEl, normalized);
     if (normalized !== item.text) {
       this.store.updateItem(id, { text: normalized }, true);
     }

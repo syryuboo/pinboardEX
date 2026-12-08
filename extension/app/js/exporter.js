@@ -1,4 +1,5 @@
 import { DEFAULT_TEXT_STYLE, EXPORT_CREDIT, getExportCredit } from './state.js';
+import { hasMarkdownTable, parseMarkdownBlocks } from './markdown.js';
 
 /**
  * Format a Date in local time as YYMMDD_HHmmss for export filenames.
@@ -47,6 +48,39 @@ function sanitizeUrl(url) {
   return '';
 }
 
+function renderMarkdownHtml(normalizedText) {
+  const blocks = parseMarkdownBlocks(normalizedText);
+  return blocks
+    .map((block) => {
+      if (block.type === 'text') {
+        return `<div class="md-text-block">${escapeHtml(block.text)}</div>`;
+      }
+      const ths = block.headers
+        .map((cell, idx) => {
+          const align = block.alignments?.[idx];
+          const alignStyle =
+            align === 'center' || align === 'right' ? ` style="text-align:${align};"` : '';
+          return `<th${alignStyle}>${escapeHtml(cell)}</th>`;
+        })
+        .join('');
+      const trs = block.rows
+        .map((row) => {
+          const tds = row
+            .map((cell, idx) => {
+              const align = block.alignments?.[idx];
+              const alignStyle =
+                align === 'center' || align === 'right' ? ` style="text-align:${align};"` : '';
+              return `<td${alignStyle}>${escapeHtml(cell)}</td>`;
+            })
+            .join('');
+          return `<tr>${tds}</tr>`;
+        })
+        .join('');
+      return `<div class="md-table-wrap"><table class="md-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`;
+    })
+    .join('');
+}
+
 function renderItemHtml(item, offsetX, offsetY) {
   const left = Math.round(item.x - offsetX);
   const top = Math.round(item.y - offsetY);
@@ -66,10 +100,13 @@ function renderItemHtml(item, offsetX, offsetY) {
     const color = sanitizeCssValue(style.color, DEFAULT_TEXT_STYLE.color);
     const background = sanitizeCssValue(style.background, DEFAULT_TEXT_STYLE.background);
     const normalizedText = String(item.text || '').replace(/\r\n?/g, '\n');
+    const hasTable = hasMarkdownTable(normalizedText);
+    const bodyClass = hasTable ? 'board-text-body has-md-table' : 'board-text-body';
+    const bodyContent = hasTable ? renderMarkdownHtml(normalizedText) : escapeHtml(normalizedText);
 
     return `<div class="board-item" data-type="text" style="${boxStyle}">
   <div class="board-item-content" style="border-radius:10px;background:${escapeAttr(background)};">
-    <div class="board-text-body" style="font-size:${fontSize}px;font-weight:${fontWeight};font-style:${fontStyle};text-align:${textAlign};color:${escapeAttr(color)};">${escapeHtml(normalizedText)}</div>
+    <div class="${bodyClass}" style="font-size:${fontSize}px;font-weight:${fontWeight};font-style:${fontStyle};text-align:${textAlign};color:${escapeAttr(color)};">${bodyContent}</div>
   </div>
 </div>`;
   }
@@ -259,6 +296,46 @@ export function exportBoardAsHtml(state, options = {}) {
           scrollbar-width: thin;
           scrollbar-color: rgba(255, 255, 255, 0.26) transparent;
         }
+      }
+      .board-text-body.has-md-table {
+        white-space: normal;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .md-text-block {
+        white-space: pre-wrap;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+      }
+      .md-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(17, 18, 21, 0.35);
+      }
+      .md-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.92em;
+        line-height: 1.45;
+      }
+      .md-table th,
+      .md-table td {
+        padding: 6px 10px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        text-align: left;
+        vertical-align: top;
+        word-break: break-word;
+      }
+      .md-table th {
+        font-weight: 600;
+        background: rgba(255, 255, 255, 0.08);
+        color: #f9fafb;
+      }
+      .md-table tbody tr:nth-child(even) {
+        background: rgba(255, 255, 255, 0.03);
       }
       .item-open-chip {
         position: absolute;
@@ -606,25 +683,136 @@ function drawTextCard(ctx, item, box) {
   const padX = 18;
   const padY = 14;
   const lineHeight = fontSize * 1.6;
-  ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
-  ctx.fillStyle = color;
-  ctx.textBaseline = 'top';
-  ctx.textAlign = textAlign;
+  const rawText = item.text || '';
 
-  const lines = wrapCanvasTextLines(ctx, item.text || '', width - padX * 2);
-  let anchorX = x + padX;
-  if (textAlign === 'center') {
-    anchorX = x + width / 2;
-  } else if (textAlign === 'right') {
-    anchorX = x + width - padX;
+  if (!hasMarkdownTable(rawText)) {
+    ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+    ctx.fillStyle = color;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = textAlign;
+
+    const lines = wrapCanvasTextLines(ctx, rawText, width - padX * 2);
+    let anchorX = x + padX;
+    if (textAlign === 'center') {
+      anchorX = x + width / 2;
+    } else if (textAlign === 'right') {
+      anchorX = x + width - padX;
+    }
+
+    let cursorY = y + padY;
+    const maxBottom = y + height - padY * 0.5;
+    for (const line of lines) {
+      if (cursorY > maxBottom) break;
+      ctx.fillText(line, anchorX, cursorY);
+      cursorY += lineHeight;
+    }
+    ctx.restore();
+    return;
   }
 
   let cursorY = y + padY;
   const maxBottom = y + height - padY * 0.5;
-  for (const line of lines) {
+  const contentW = Math.max(80, width - padX * 2);
+  const blocks = parseMarkdownBlocks(rawText);
+
+  for (const block of blocks) {
     if (cursorY > maxBottom) break;
-    ctx.fillText(line, anchorX, cursorY);
-    cursorY += lineHeight;
+    if (block.type === 'text') {
+      ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${CANVAS_FONT_FAMILY}`;
+      ctx.fillStyle = color;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = textAlign;
+      const lines = wrapCanvasTextLines(ctx, block.text, contentW);
+      let anchorX = x + padX;
+      if (textAlign === 'center') anchorX = x + width / 2;
+      else if (textAlign === 'right') anchorX = x + width - padX;
+      for (const line of lines) {
+        if (cursorY > maxBottom) break;
+        ctx.fillText(line, anchorX, cursorY);
+        cursorY += lineHeight;
+      }
+      cursorY += 10;
+      continue;
+    }
+
+    const colCount = block.headers.length;
+    const cellFontSize = Math.max(11, Math.round(fontSize * 0.9));
+    const cellLineHeight = cellFontSize * 1.45;
+    const cellPadX = 8;
+    const cellPadY = 6;
+    const allRows = [block.headers, ...block.rows];
+
+    ctx.font = `600 ${cellFontSize}px ${CANVAS_FONT_FAMILY}`;
+    const naturalWidths = new Array(colCount).fill(40);
+    for (let r = 0; r < allRows.length; r += 1) {
+      ctx.font =
+        r === 0
+          ? `600 ${cellFontSize}px ${CANVAS_FONT_FAMILY}`
+          : `400 ${cellFontSize}px ${CANVAS_FONT_FAMILY}`;
+      for (let c = 0; c < colCount; c += 1) {
+        const w = ctx.measureText(allRows[r][c] || '').width + cellPadX * 2 + 4;
+        if (w > naturalWidths[c]) naturalWidths[c] = w;
+      }
+    }
+
+    const totalNatural = naturalWidths.reduce((s, w) => s + w, 0);
+    const minColW = Math.min(44, contentW / colCount);
+    let colWidths = naturalWidths.map((w) => (w / Math.max(1, totalNatural)) * contentW);
+    colWidths = colWidths.map((w) => Math.max(minColW, w));
+    const scaledSum = colWidths.reduce((s, w) => s + w, 0);
+    if (scaledSum > 0) {
+      colWidths = colWidths.map((w) => (w / scaledSum) * contentW);
+    }
+
+    for (let r = 0; r < allRows.length; r += 1) {
+      if (cursorY > maxBottom) break;
+      const isHeader = r === 0;
+      ctx.font =
+        isHeader
+          ? `600 ${cellFontSize}px ${CANVAS_FONT_FAMILY}`
+          : `${fontStyle} ${fontWeight} ${cellFontSize}px ${CANVAS_FONT_FAMILY}`;
+
+      const rowWrapped = [];
+      let maxRowLines = 1;
+      for (let c = 0; c < colCount; c += 1) {
+        const lines = wrapCanvasTextLines(ctx, allRows[r][c] || '', Math.max(16, colWidths[c] - cellPadX * 2));
+        const safeLines = lines.length > 0 ? lines : [''];
+        rowWrapped.push(safeLines);
+        if (safeLines.length > maxRowLines) maxRowLines = safeLines.length;
+      }
+
+      const rowH = maxRowLines * cellLineHeight + cellPadY * 2;
+      let cellX = x + padX;
+      for (let c = 0; c < colCount; c += 1) {
+        const cw = colWidths[c];
+        ctx.fillStyle = isHeader
+          ? 'rgba(255, 255, 255, 0.08)'
+          : r % 2 === 0
+            ? 'rgba(255, 255, 255, 0.03)'
+            : 'rgba(17, 18, 21, 0.35)';
+        ctx.fillRect(cellX, cursorY, cw, rowH);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cellX, cursorY, cw, rowH);
+
+        const colAlign = block.alignments?.[c] || 'left';
+        ctx.fillStyle = isHeader ? '#f9fafb' : color;
+        ctx.textBaseline = 'top';
+        ctx.textAlign = colAlign;
+        let textX = cellX + cellPadX;
+        if (colAlign === 'center') textX = cellX + cw / 2;
+        else if (colAlign === 'right') textX = cellX + cw - cellPadX;
+
+        let lineY = cursorY + cellPadY;
+        for (const line of rowWrapped[c]) {
+          ctx.fillText(line, textX, lineY);
+          lineY += cellLineHeight;
+        }
+        cellX += cw;
+      }
+      cursorY += rowH;
+    }
+    cursorY += 10;
   }
   ctx.restore();
 }

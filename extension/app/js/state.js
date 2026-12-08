@@ -2,10 +2,10 @@ import { getLocale, t } from './i18n.js';
 
 export const STORAGE_KEY = 'pinboard:v1:state';
 export const EXPORT_CREDIT = {
-  app: 'MoA-Pinboard',
-  appKo: '모아샷-Pinboard',
+  app: 'MoaShot : Instant Pinboard',
+  appKo: '모아샷 : Instant Pinboard',
   description: 'Infinite Frameless Media Canvas',
-  author: '508 Studio',
+  author: 'Studio 508',
   license: 'MIT',
   poweredBy: 'Antigravity',
 };

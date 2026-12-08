@@ -230,9 +230,9 @@ class PinboardPrototypeTests(unittest.TestCase):
         main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
 
         self.assertIn("EXPORT_CREDIT", state_js)
-        self.assertIn("MoA-Pinboard", state_js)
-        self.assertIn("모아샷-Pinboard", state_js)
-        self.assertIn("508 Studio", state_js)
+        self.assertIn("MoaShot : Instant Pinboard", state_js)
+        self.assertIn("모아샷 : Instant Pinboard", state_js)
+        self.assertIn("Studio 508", state_js)
         self.assertIn("getExportCredit", state_js)
         self.assertIn("credit:", state_js)
         self.assertIn("getExportCredit", exporter_js)
@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.7")
+        self.assertEqual(manifest.get("version"), "1.2.8")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -439,6 +439,33 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("comma-separated for multiple", i18n_js)
         self.assertIn("カンマ区切りで複数可", i18n_js)
         self.assertIn("可用逗号分隔多个", i18n_js)
+
+    def test_markdown_table_detection_and_preview(self) -> None:
+        markdown_js = (JS_DIR / "markdown.js").read_text(encoding="utf-8")
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+        styles_css = (APP_DIR / "styles.css").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+        exporter_js = (JS_DIR / "exporter.js").read_text(encoding="utf-8")
+
+        for fn_name in (
+            "escapeMarkdownCell",
+            "rowsToMarkdownTable",
+            "parseMarkdownBlocks",
+            "hasMarkdownTable",
+            "tsvToMarkdownTable",
+        ):
+            self.assertIn(f"export function {fn_name}", markdown_js)
+
+        self.assertIn("extractTableToMarkdown", parser_js)
+        self.assertIn("tsvToMarkdownTable", parser_js)
+        self.assertIn("hasMarkdownTable(it.text)", parser_js)
+        self.assertIn("_renderTextBodyView", renderer_js)
+        self.assertIn("has-md-table", renderer_js)
+        self.assertIn("md-table", styles_css)
+        self.assertIn("hasMarkdownTable", main_js)
+        self.assertIn("renderMarkdownHtml", exporter_js)
+        self.assertIn("hasMarkdownTable(rawText)", exporter_js)
 
 
 if __name__ == "__main__":

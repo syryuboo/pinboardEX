@@ -1,3 +1,5 @@
+import { hasMarkdownTable, rowsToMarkdownTable, tsvToMarkdownTable } from './markdown.js';
+
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.bmp']);
 
@@ -316,6 +318,72 @@ function cleanBufferedText(raw) {
     .trim();
 }
 
+function getCellTextAlign(cellEl) {
+  const inline = cellEl?.style?.textAlign;
+  if (inline === 'center' || inline === 'right' || inline === 'left') return inline;
+  const attr = (cellEl?.getAttribute?.('align') || '').toLowerCase();
+  if (attr === 'center' || attr === 'right' || attr === 'left') return attr;
+  return 'left';
+}
+
+function extractTableToMarkdown(tableEl) {
+  if (!tableEl || typeof tableEl.querySelectorAll !== 'function') return null;
+  if (tableEl.querySelector('img, video, iframe')) return null;
+
+  const isHtmlTable = tableEl.tagName?.toUpperCase() === 'TABLE';
+  const rowEls = isHtmlTable
+    ? Array.from(tableEl.querySelectorAll('tr')).filter((tr) => tr.closest('table') === tableEl)
+    : Array.from(tableEl.querySelectorAll('[role="row"]')).filter(
+        (row) => row.closest('[role="table"], [role="grid"]') === tableEl
+      );
+
+  if (rowEls.length < 2) return null;
+
+  const rows = [];
+  const alignments = [];
+
+  for (const rowEl of rowEls) {
+    const cellEls = isHtmlTable
+      ? Array.from(rowEl.children || []).filter((child) => {
+          const t = child.tagName?.toUpperCase();
+          return t === 'TH' || t === 'TD';
+        })
+      : Array.from(
+          rowEl.querySelectorAll('[role="columnheader"], [role="rowheader"], [role="cell"], [role="gridcell"]')
+        ).filter((cell) => cell.closest('[role="row"]') === rowEl);
+
+    if (cellEls.length === 0) continue;
+
+    const rowCells = [];
+    for (const cellEl of cellEls) {
+      const spanRaw = Number.parseInt(cellEl.getAttribute?.('colspan') || '1', 10);
+      const span = Number.isFinite(spanRaw) && spanRaw > 1 ? Math.min(20, spanRaw) : 1;
+      const cellText = String(cellEl.textContent || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const align = getCellTextAlign(cellEl);
+      for (let s = 0; s < span && rowCells.length < 20; s += 1) {
+        const colIdx = rowCells.length;
+        if (!alignments[colIdx] || alignments[colIdx] === 'left') {
+          alignments[colIdx] = align;
+        }
+        rowCells.push(s === 0 ? cellText : '');
+      }
+    }
+
+    if (rowCells.length > 0) {
+      rows.push(rowCells);
+    }
+  }
+
+  if (rows.length < 2) return null;
+  const maxCols = rows.reduce((max, r) => Math.max(max, r.length), 0);
+  if (maxCols < 2) return null;
+
+  const md = rowsToMarkdownTable(rows, alignments);
+  return md || null;
+}
+
 /**
  * Extract one or more media/text descriptors from HTML clipboard/drop payload
  * in exact document order while stripping interactive chrome (buttons/svg/aria-hidden).
@@ -521,6 +589,23 @@ export function extractItemsFromHtml(htmlString) {
       return;
     }
 
+    const role = (node.getAttribute?.('role') || '').toLowerCase();
+    if (tag === 'TABLE' || role === 'table' || role === 'grid') {
+      const mdTable = extractTableToMarkdown(node);
+      if (mdTable) {
+        flushText();
+        items.push({
+          type: 'text',
+          text: mdTable,
+          url: '',
+          width: null,
+          height: null,
+          candidateUrls: [],
+        });
+        return;
+      }
+    }
+
     if (tag === 'BR') {
       appendBreak(1);
       return;
@@ -667,9 +752,11 @@ export function parsePlainInput(text) {
     }
   }
 
+  const finalText = hasMarkdownTable(trimmed) ? trimmed : tsvToMarkdownTable(trimmed) || trimmed;
+
   return {
     type: 'text',
-    text: trimmed,
+    text: finalText,
     url: '',
     width: null,
     height: null,
@@ -785,7 +872,8 @@ export async function parseDataTransferItems(dataTransfer) {
       }
     } else if (htmlTextItem && !uriList) {
       const hasStructuredText =
-        htmlItems.length > 1 || htmlItems.some((it) => Boolean(it.textStyle));
+        htmlItems.length > 1 ||
+        htmlItems.some((it) => Boolean(it.textStyle) || hasMarkdownTable(it.text));
       if (looksLikeHtmlSource(plainTrimmed)) {
         const extractedPlain = extractItemsFromHtml(plainTrimmed);
         results = extractedPlain.length > 0 ? extractedPlain : htmlItems;
