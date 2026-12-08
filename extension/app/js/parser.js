@@ -677,6 +677,22 @@ export function parsePlainInput(text) {
   };
 }
 
+export function splitDelimitedUrls(text) {
+  if (!text || typeof text !== 'string') return [];
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+
+  const rawParts = trimmed.split(/(?:[,\s]*\r?\n\s*|,[,\s]*)(?=(?:https?|data|blob):)/i);
+  if (rawParts.length < 2) return [];
+
+  const urls = rawParts
+    .map((part) => part.trim().replace(/[,\s]+$/, ''))
+    .filter(Boolean);
+
+  if (urls.length < 2) return [];
+  return urls.every((url) => isSingleUrlText(url)) ? urls : [];
+}
+
 export function parsePlainInputs(text) {
   if (!text || typeof text !== 'string') return [];
   const trimmed = text.trim();
@@ -684,6 +700,10 @@ export function parsePlainInputs(text) {
   if (looksLikeHtmlSource(trimmed)) {
     const extracted = extractItemsFromHtml(trimmed);
     if (extracted.length > 0) return extracted;
+  }
+  const multiUrls = splitDelimitedUrls(trimmed);
+  if (multiUrls.length > 1) {
+    return multiUrls.map((url) => parsePlainInput(url)).filter(Boolean);
   }
   const single = parsePlainInput(text);
   return single ? [single] : [];

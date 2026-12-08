@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "모아샷 - Pinboard",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "간단하게 쓰고 지우는 인스턴트 핀보드 — 모으고, 찍고, 비운다.",
   "icons": {
     "16": "icons/icon16.png",

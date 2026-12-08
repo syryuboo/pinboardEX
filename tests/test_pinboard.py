@@ -360,7 +360,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.5")
+        self.assertEqual(manifest.get("version"), "1.2.6")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -417,6 +417,19 @@ class PinboardPrototypeTests(unittest.TestCase):
             self.assertEqual(i18n_js.count(f"'{key}':"), 4, msg=f"Missing locale entries for {key}")
         self.assertIn("host_permissions", privacy_md)
         self.assertIn("PNG", privacy_md)
+
+    def test_comma_delimited_multi_url_input(self) -> None:
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn("export function splitDelimitedUrls", parser_js)
+        self.assertIn("splitDelimitedUrls(trimmed)", parser_js)
+        self.assertIn("comma-separated for multiple", index_html)
+        self.assertIn("쉼표로 여러 개 구분", i18n_js)
+        self.assertIn("comma-separated for multiple", i18n_js)
+        self.assertIn("カンマ区切りで複数可", i18n_js)
+        self.assertIn("可用逗号分隔多个", i18n_js)
 
 
 if __name__ == "__main__":
