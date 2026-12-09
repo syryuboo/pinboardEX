@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.8")
+        self.assertEqual(manifest.get("version"), "1.2.9")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -466,6 +466,22 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("hasMarkdownTable", main_js)
         self.assertIn("renderMarkdownHtml", exporter_js)
         self.assertIn("hasMarkdownTable(rawText)", exporter_js)
+
+    def test_small_image_and_favicon_batch_filtering(self) -> None:
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+
+        self.assertIn("export const SMALL_IMAGE_MIN_PX = 100", parser_js)
+        for fn_name in (
+            "isSmallImageDimensions",
+            "isFaviconUrl",
+            "shouldFilterBatchImage",
+        ):
+            self.assertIn(f"export function {fn_name}", parser_js)
+
+        self.assertIn("probeImageDimensions", main_js)
+        self.assertIn("filterBatchSmallImages", main_js)
+        self.assertEqual(main_js.count("await filterBatchSmallImages(descriptors)"), 2)
 
 
 if __name__ == "__main__":

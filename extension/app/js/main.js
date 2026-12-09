@@ -1,6 +1,13 @@
 import { BoardStore } from './state.js';
 import { CanvasController, SNAP_SIZE, snapToGrid } from './canvas.js';
-import { parseDataTransferItems, parsePlainInput, parsePlainInputs } from './parser.js';
+import {
+  isSmallImageDimensions,
+  parseDataTransferItems,
+  parsePlainInput,
+  parsePlainInputs,
+  shouldFilterBatchImage,
+  SMALL_IMAGE_MIN_PX,
+} from './parser.js';
 import { Renderer } from './renderer.js';
 import { InteractController } from './interact.js';
 import { ExtensionBridge } from './bridge.js';
@@ -495,6 +502,72 @@ window.addEventListener('dragleave', (e) => {
   }
 });
 
+async function filterBatchSmallImages(
+  descriptors,
+  { minPx = SMALL_IMAGE_MIN_PX, timeoutMs = 1500 } = {}
+) {
+  if (!Array.isArray(descriptors) || descriptors.length < 2) {
+    return descriptors || [];
+  }
+
+  const stage1Kept = descriptors.filter((d) => !shouldFilterBatchImage(d, minPx));
+  if (stage1Kept.length === 0) return [];
+
+  const results = await Promise.all(
+    stage1Kept.map(async (descriptor) => {
+      if (!descriptor || descriptor.error || descriptor.type !== 'image') {
+        return descriptor;
+      }
+      const hasKnownSize =
+        (descriptor.width > 0 && descriptor.height > 0) ||
+        (descriptor.naturalWidth > 0 && descriptor.naturalHeight > 0);
+      if (hasKnownSize) {
+        return descriptor;
+      }
+
+      const probed = await probeImageDimensions(descriptor.url, timeoutMs);
+      if (probed && probed.width > 0 && probed.height > 0) {
+        descriptor.naturalWidth = probed.width;
+        descriptor.naturalHeight = probed.height;
+        if (isSmallImageDimensions(probed.width, probed.height, minPx)) {
+          return null;
+        }
+      }
+      return descriptor;
+    })
+  );
+
+  return results.filter(Boolean);
+}
+
+function probeImageDimensions(url, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    if (!url || typeof url !== 'string') {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    let settled = false;
+    const finish = (dims) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(dims);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => {
+      finish(
+        img.naturalWidth > 0 && img.naturalHeight > 0
+          ? { width: img.naturalWidth, height: img.naturalHeight }
+          : null
+      );
+    };
+    img.onerror = () => finish(null);
+    img.src = url;
+  });
+}
+
 window.addEventListener('drop', async (e) => {
   if (!hasExternalDragPayload(e.dataTransfer)) return;
   e.preventDefault();
@@ -522,7 +595,10 @@ window.addEventListener('drop', async (e) => {
     }
   }
 
-  spawnMultipleDescriptors(descriptors, worldPt);
+  const filtered = await filterBatchSmallImages(descriptors);
+  if (filtered.length === 0) return;
+
+  spawnMultipleDescriptors(filtered, worldPt);
 });
 
 // Clipboard paste
@@ -534,9 +610,12 @@ window.addEventListener('paste', async (e) => {
   if (descriptors.length === 0) return;
   e.preventDefault();
 
+  const filtered = await filterBatchSmallImages(descriptors);
+  if (filtered.length === 0) return;
+
   const center = canvas.getViewportCenterWorld();
   const offset = (pasteOffsetStep++ % 6) * MULTI_ITEM_GAP;
-  spawnMultipleDescriptors(descriptors, { x: center.x + offset, y: center.y + offset });
+  spawnMultipleDescriptors(filtered, { x: center.x + offset, y: center.y + offset });
 });
 
 // HUD controls

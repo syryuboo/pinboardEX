@@ -121,6 +121,61 @@ export function isSingleUrlText(str) {
   );
 }
 
+export const SMALL_IMAGE_MIN_PX = 100;
+
+/**
+ * Return true only when both positive dimensions are strictly smaller than minPx (e.g. <100x100 icons).
+ */
+export function isSmallImageDimensions(width, height, minPx = SMALL_IMAGE_MIN_PX) {
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return false;
+  return w < minPx && h < minPx;
+}
+
+/**
+ * Detect favicon / site-icon URLs by data MIME type, .ico extension, icon filename, or favicon proxy endpoints.
+ */
+export function isFaviconUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('data:image/x-icon') || lower.startsWith('data:image/vnd.microsoft.icon')) {
+    return true;
+  }
+
+  const parsed = safeUrl(trimmed);
+  if (!parsed) return false;
+
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname.toLowerCase();
+  const basename = pathname.split('/').filter(Boolean).pop() || '';
+
+  if (pathname.endsWith('.ico')) return true;
+  if (basename.startsWith('favicon') || basename.startsWith('apple-touch-icon')) return true;
+  if ((host === 'google.com' || host.endsWith('.google.com')) && pathname.startsWith('/s2/favicons')) {
+    return true;
+  }
+  if (host.endsWith('.gstatic.com') && pathname.includes('favicon')) return true;
+  if (host === 'icons.duckduckgo.com' && pathname.startsWith('/ip3/')) return true;
+  if (host === 'favicon.yandex.net') return true;
+
+  return false;
+}
+
+/**
+ * Return true when an image descriptor in a multi-item batch is a favicon or <100x100 icon.
+ */
+export function shouldFilterBatchImage(descriptor, minPx = SMALL_IMAGE_MIN_PX) {
+  if (!descriptor || descriptor.error || descriptor.type !== 'image') return false;
+  if (isFaviconUrl(descriptor.url)) return true;
+  if (isSmallImageDimensions(descriptor.width, descriptor.height, minPx)) return true;
+  if (isSmallImageDimensions(descriptor.naturalWidth, descriptor.naturalHeight, minPx)) return true;
+  return false;
+}
+
 function firstUriLine(uriList) {
   if (!uriList || typeof uriList !== 'string') return '';
   const lines = uriList
