@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.11")
+        self.assertEqual(manifest.get("version"), "1.2.12")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -544,6 +544,22 @@ class PinboardPrototypeTests(unittest.TestCase):
             "batch.addAll",
         ):
             self.assertEqual(i18n_js.count(f"'{key}':"), 4, msg=f"Missing locale entries for {key}")
+
+    def test_youtube_list_paste_and_dedupe(self) -> None:
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn("export function parseYouTubeHref", parser_js)
+        self.assertIn("hasYouTubeLink", parser_js)
+        self.assertIn("tag === 'A'", parser_js)
+        self.assertIn("existingYouTubeKeys", parser_js)
+        self.assertIn("seenYouTubeKeys", parser_js)
+        self.assertIn("YouTube", index_html)
+        self.assertIn("이미지·YouTube 중복 제거", i18n_js)
+        self.assertIn("Remove duplicate images & YouTube", i18n_js)
+        self.assertIn("重複画像・YouTubeを除外", i18n_js)
+        self.assertIn("去除重复图片和 YouTube", i18n_js)
 
 
 if __name__ == "__main__":

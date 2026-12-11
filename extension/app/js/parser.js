@@ -93,6 +93,21 @@ export function parseYouTubeUrl(url) {
   };
 }
 
+/**
+ * Parse absolute YouTube URLs or YouTube relative paths (/watch, /shorts, /live, /embed).
+ */
+export function parseYouTubeHref(rawHref) {
+  if (!rawHref || typeof rawHref !== 'string') return null;
+  const trimmed = rawHref.trim();
+  if (!trimmed) return null;
+  const direct = parseYouTubeUrl(trimmed);
+  if (direct) return direct;
+  if (trimmed.startsWith('/')) {
+    return parseYouTubeUrl(`https://www.youtube.com${trimmed}`);
+  }
+  return null;
+}
+
 export function isDirectVideoUrl(url) {
   if (!url || typeof url !== 'string') return false;
   if (url.startsWith('data:video/')) return true;
@@ -160,16 +175,22 @@ export function applyBatchPasteOptions(
 ) {
   const list = Array.isArray(descriptors) ? descriptors : [];
   const existingImageKeys = new Set();
+  const existingYouTubeKeys = new Set();
   if (dedupeImages && Array.isArray(existingItems)) {
     for (const item of existingItems) {
-      if (item && item.type === 'image' && item.url) {
+      if (!item) continue;
+      if (item.type === 'image' && item.url) {
         const key = mediaDedupKey(item.url);
         if (key) existingImageKeys.add(key);
+      } else if (item.type === 'youtube') {
+        const ytId = item.embedId || parseYouTubeHref(item.url)?.embedId || '';
+        if (ytId) existingYouTubeKeys.add(`yt:${ytId}`);
       }
     }
   }
 
   const seenImageKeys = new Set(existingImageKeys);
+  const seenYouTubeKeys = new Set(existingYouTubeKeys);
   const items = [];
   let removedTextCount = 0;
   let removedDupImageCount = 0;
@@ -197,6 +218,19 @@ export function applyBatchPasteOptions(
       }
       if (key) seenImageKeys.add(key);
       imageCount += 1;
+      items.push(descriptor);
+      continue;
+    }
+
+    if (descriptor.type === 'youtube' && !descriptor.error) {
+      const ytId = descriptor.embedId || parseYouTubeHref(descriptor.url)?.embedId || '';
+      const key = ytId ? `yt:${ytId}` : mediaDedupKey(descriptor.url);
+      if (dedupeImages && key && seenYouTubeKeys.has(key)) {
+        removedDupImageCount += 1;
+        continue;
+      }
+      if (key) seenYouTubeKeys.add(key);
+      otherMediaCount += 1;
       items.push(descriptor);
       continue;
     }
@@ -452,12 +486,23 @@ function extractImageSrc(img) {
   return '';
 }
 
+const YT_ANCHOR_SELECTOR =
+  'a[href*="/watch"], a[href*="/shorts/"], a[href*="/live/"], a[href*="youtu.be/"]';
+
+function hasYouTubeLink(el) {
+  if (!el) return false;
+  if (el.tagName?.toUpperCase() === 'A' && parseYouTubeHref(el.getAttribute?.('href') || '')) {
+    return true;
+  }
+  return Boolean(el.querySelector?.(YT_ANCHOR_SELECTOR));
+}
+
 function isHiddenElement(el) {
   if (!el || typeof el.getAttribute !== 'function') return false;
   if (el.hasAttribute?.('hidden')) return true;
-  if (el.getAttribute('aria-hidden') === 'true') return true;
   const style = el.getAttribute('style') || '';
   if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(style)) return true;
+  if (el.getAttribute('aria-hidden') === 'true' && !hasYouTubeLink(el)) return true;
   return false;
 }
 
@@ -561,7 +606,7 @@ export function extractItemsFromHtml(htmlString) {
     if (anchors.length === 1) {
       const anchor = anchors[0];
       const anchorHref = anchor?.getAttribute('href')?.trim() || '';
-      const anchorYt = anchorHref ? parseYouTubeUrl(anchorHref) : null;
+      const anchorYt = anchorHref ? parseYouTubeHref(anchorHref) : null;
       if (anchorHref) {
         const bodyText = doc.body?.textContent?.trim() || '';
         const anchorText = anchor?.textContent?.trim() || '';
@@ -660,7 +705,7 @@ export function extractItemsFromHtml(htmlString) {
 
       const anchor = node.closest?.('a[href]');
       const anchorHref = anchor?.getAttribute?.('href')?.trim() || '';
-      const anchorYt = anchorHref ? parseYouTubeUrl(anchorHref) : null;
+      const anchorYt = anchorHref ? parseYouTubeHref(anchorHref) : null;
 
       if (anchorYt) {
         const key = `yt:${anchorYt.embedId}`;
@@ -740,6 +785,31 @@ export function extractItemsFromHtml(htmlString) {
         candidateUrls: [src, yt.canonicalUrl].filter(Boolean),
       });
       return;
+    }
+
+    if (tag === 'A') {
+      const href = node.getAttribute?.('href')?.trim() || '';
+      const yt = href ? parseYouTubeHref(href) : null;
+      if (yt) {
+        const key = `yt:${yt.embedId}`;
+        if (!seenMediaKeys.has(key)) {
+          seenMediaKeys.add(key);
+          flushText();
+          pushMediaItem({
+            type: 'youtube',
+            url: yt.canonicalUrl,
+            embedId: yt.embedId,
+            isShorts: yt.isShorts,
+            startSeconds: yt.startSeconds,
+            width: yt.isShorts ? 270 : 480,
+            height: yt.isShorts ? 480 : 270,
+            candidateUrls: [href, yt.canonicalUrl].filter(Boolean),
+          });
+        }
+        if (node.querySelector?.('img, video, picture, yt-image')) {
+          return;
+        }
+      }
     }
 
     const role = (node.getAttribute?.('role') || '').toLowerCase();
