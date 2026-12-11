@@ -122,6 +122,102 @@ export function isSingleUrlText(str) {
 }
 
 export const SMALL_IMAGE_MIN_PX = 100;
+export const BATCH_MODAL_THRESHOLD = 10;
+export const MAX_BATCH_PASTE_ITEMS = 120;
+const MAX_RAW_EXTRACT_ITEMS = 1000;
+
+/**
+ * Cap a descriptor batch to maxItems to prevent memory exhaustion on massive pastes/drops.
+ */
+export function capBatchDescriptors(descriptors, maxItems = MAX_BATCH_PASTE_ITEMS) {
+  const list = Array.isArray(descriptors) ? descriptors : [];
+  const limit = Math.max(1, Math.round(Number(maxItems) || MAX_BATCH_PASTE_ITEMS));
+  const totalCount = list.length;
+  if (totalCount <= limit) {
+    return { items: list, totalCount, truncatedCount: 0 };
+  }
+  return {
+    items: list.slice(0, limit),
+    totalCount,
+    truncatedCount: totalCount - limit,
+  };
+}
+
+export function mediaDedupKey(url) {
+  if (!url || typeof url !== 'string') return '';
+  if (url.startsWith('data:') && url.length > 256) {
+    return `data:${url.length}:${url.slice(0, 64)}:${url.slice(-64)}`;
+  }
+  return url;
+}
+
+/**
+ * Filter a batch of descriptors by deduplicating images (against existing board + batch) and optionally dropping text cards.
+ */
+export function applyBatchPasteOptions(
+  descriptors,
+  { dedupeImages = true, removeText = false, existingItems = [] } = {}
+) {
+  const list = Array.isArray(descriptors) ? descriptors : [];
+  const existingImageKeys = new Set();
+  if (dedupeImages && Array.isArray(existingItems)) {
+    for (const item of existingItems) {
+      if (item && item.type === 'image' && item.url) {
+        const key = mediaDedupKey(item.url);
+        if (key) existingImageKeys.add(key);
+      }
+    }
+  }
+
+  const seenImageKeys = new Set(existingImageKeys);
+  const items = [];
+  let removedTextCount = 0;
+  let removedDupImageCount = 0;
+  let imageCount = 0;
+  let textCount = 0;
+  let otherMediaCount = 0;
+
+  for (const descriptor of list) {
+    if (!descriptor) continue;
+    if (descriptor.type === 'text') {
+      if (removeText) {
+        removedTextCount += 1;
+        continue;
+      }
+      textCount += 1;
+      items.push(descriptor);
+      continue;
+    }
+
+    if (descriptor.type === 'image' && !descriptor.error) {
+      const key = mediaDedupKey(descriptor.url);
+      if (dedupeImages && key && seenImageKeys.has(key)) {
+        removedDupImageCount += 1;
+        continue;
+      }
+      if (key) seenImageKeys.add(key);
+      imageCount += 1;
+      items.push(descriptor);
+      continue;
+    }
+
+    otherMediaCount += 1;
+    items.push(descriptor);
+  }
+
+  return {
+    items,
+    removedTextCount,
+    removedDupImageCount,
+    imageCount,
+    textCount,
+    otherMediaCount,
+  };
+}
+
+function nonDataCandidateUrls(urls) {
+  return urls.filter((u) => typeof u === 'string' && u.length > 0 && !u.startsWith('data:'));
+}
 
 /**
  * Return true only when both positive dimensions are strictly smaller than minPx (e.g. <100x100 icons).
@@ -520,15 +616,15 @@ export function extractItemsFromHtml(htmlString) {
 
   const pushMediaItem = (descriptor) => {
     if (!descriptor) return;
-    if (descriptor.url) seenMediaUrls.add(descriptor.url);
+    if (descriptor.url) seenMediaUrls.add(mediaDedupKey(descriptor.url));
     for (const c of descriptor.candidateUrls || []) {
-      if (c) seenMediaUrls.add(c);
+      if (c) seenMediaUrls.add(mediaDedupKey(c));
     }
     items.push(descriptor);
   };
 
   const walkNode = (node, { inPre = false, inHeading = false } = {}) => {
-    if (!node) return;
+    if (!node || items.length >= MAX_RAW_EXTRACT_ITEMS) return;
 
     if (node.nodeType === 3) {
       const rawVal = node.nodeValue || '';
@@ -584,15 +680,16 @@ export function extractItemsFromHtml(htmlString) {
         return;
       }
 
-      if (seenMediaKeys.has(src)) return;
-      seenMediaKeys.add(src);
+      const imgKey = mediaDedupKey(src);
+      if (seenMediaKeys.has(imgKey)) return;
+      seenMediaKeys.add(imgKey);
       flushText();
       pushMediaItem({
         type: 'image',
         url: src,
         width,
         height,
-        candidateUrls: [src, anchorHref].filter(Boolean),
+        candidateUrls: nonDataCandidateUrls([src, anchorHref]),
       });
       return;
     }
@@ -605,8 +702,9 @@ export function extractItemsFromHtml(htmlString) {
           sourceEl?.getAttribute?.('src') ||
           ''
       );
-      if (!src || seenMediaKeys.has(src)) return;
-      seenMediaKeys.add(src);
+      const videoKey = mediaDedupKey(src);
+      if (!src || seenMediaKeys.has(videoKey)) return;
+      seenMediaKeys.add(videoKey);
       flushText();
 
       const anchor = node.closest?.('a[href]');
@@ -618,7 +716,7 @@ export function extractItemsFromHtml(htmlString) {
         url: src,
         width,
         height,
-        candidateUrls: [src, anchorHref].filter(Boolean),
+        candidateUrls: nonDataCandidateUrls([src, anchorHref]),
       });
       return;
     }
@@ -748,6 +846,7 @@ export function extractItemsFromHtml(htmlString) {
   };
 
   for (const child of Array.from(doc.body.childNodes || [])) {
+    if (items.length >= MAX_RAW_EXTRACT_ITEMS) break;
     walkNode(child);
   }
   flushText();
@@ -961,7 +1060,7 @@ export async function parseDataTransferItems(dataTransfer) {
 
   if (results.length === 0 && dataTransfer.files && dataTransfer.files.length > 0) {
     const fileItems = [];
-    for (const file of Array.from(dataTransfer.files)) {
+    for (const file of Array.from(dataTransfer.files).slice(0, MAX_BATCH_PASTE_ITEMS)) {
       if (file.type.startsWith('image/')) {
         const dataUrl = await readFileAsDataUrl(file);
         fileItems.push({
@@ -1019,8 +1118,8 @@ export async function parseDataTransferItems(dataTransfer) {
       return parsed;
     }
 
-    const candidateUrls = Array.from(
-      new Set([...(parsed.candidateUrls || []), ...candidates, parsed.url].filter(Boolean))
+    const candidateUrls = nonDataCandidateUrls(
+      Array.from(new Set([...(parsed.candidateUrls || []), ...candidates, parsed.url].filter(Boolean)))
     );
 
     const matchesMeta =

@@ -361,6 +361,8 @@ export class Renderer {
 
   _buildImageContent(root, content, item) {
     const img = document.createElement('img');
+    img.decoding = 'async';
+    img.loading = 'lazy';
     img.src = item.url;
     img.alt = '';
     img.draggable = false;
@@ -381,7 +383,7 @@ export class Renderer {
         patch.height = fitted.height;
         this.explicitSizedIds.add(item.id);
       }
-      const updated = this.store.updateItem(item.id, patch, true);
+      const updated = this.store.updateItem(item.id, patch, false);
       if (updated) {
         this.updateElementGeometry(updated);
         if (updated.height !== prevHeight) {
@@ -566,7 +568,7 @@ export class Renderer {
           }
         }
         this.explicitSizedIds.add(item.id);
-        const updated = this.store.updateItem(item.id, patch, true);
+        const updated = this.store.updateItem(item.id, patch, false);
         if (updated) {
           this.updateElementGeometry(updated);
           if (updated.height !== prevHeight) {

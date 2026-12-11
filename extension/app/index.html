@@ -85,6 +85,29 @@
       <button type="button" id="btn-clear" class="hud-btn danger" title="Clear all items on board" data-i18n="btn.clear" data-i18n-title="btn.clearTitle">Clear</button>
     </aside>
 
+    <div id="batch-paste-modal" hidden role="dialog" aria-modal="true" aria-labelledby="batch-paste-title">
+      <div class="modal-card">
+        <h2 id="batch-paste-title" class="modal-title" data-i18n="batch.title">Bulk Paste Options</h2>
+        <p id="batch-paste-summary" class="modal-summary"></p>
+        <div class="modal-options">
+          <label class="modal-checkbox">
+            <input type="checkbox" id="batch-opt-dedupe" checked />
+            <span data-i18n="batch.dedupeImages">Remove duplicate images (including existing board)</span>
+          </label>
+          <label class="modal-checkbox">
+            <input type="checkbox" id="batch-opt-remove-text" />
+            <span data-i18n="batch.removeText">Remove text cards (media only)</span>
+          </label>
+        </div>
+        <p id="batch-paste-result" class="modal-result"></p>
+        <div class="modal-actions">
+          <button type="button" id="btn-batch-cancel" class="hud-btn" data-i18n="btn.cancel">Cancel</button>
+          <button type="button" id="btn-batch-add-all" class="hud-btn" hidden data-i18n="batch.addAll">Add All</button>
+          <button type="button" id="btn-batch-add-primary" class="hud-btn primary">Add</button>
+        </div>
+      </div>
+    </div>
+
     <div id="toast-container" aria-live="polite"></div>
 
     <script type="module" src="./js/main.js"></script>

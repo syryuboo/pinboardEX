@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.10")
+        self.assertEqual(manifest.get("version"), "1.2.11")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -497,6 +497,51 @@ class PinboardPrototypeTests(unittest.TestCase):
             "confirm.deleteAllText",
             "toast.deletedAllText",
             "toast.deleteAllTextNone",
+        ):
+            self.assertEqual(i18n_js.count(f"'{key}':"), 4, msg=f"Missing locale entries for {key}")
+
+    def test_large_paste_oom_protection(self) -> None:
+        state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn("addItemsBatch(", state_js)
+        self.assertIn("export const MAX_BATCH_PASTE_ITEMS = 120", parser_js)
+        self.assertIn("export function capBatchDescriptors", parser_js)
+        self.assertIn("mediaDedupKey", parser_js)
+        self.assertIn("img.decoding = 'async'", renderer_js)
+        self.assertIn("img.loading = 'lazy'", renderer_js)
+        self.assertIn("PROBE_CONCURRENCY = 6", main_js)
+        self.assertIn("store.addItemsBatch(", main_js)
+        self.assertIn("DOM_CHUNK_SIZE = 20", main_js)
+        self.assertEqual(i18n_js.count("'toast.batchTruncated':"), 4)
+
+    def test_batch_paste_options_modal(self) -> None:
+        parser_js = (JS_DIR / "parser.js").read_text(encoding="utf-8")
+        index_html = (APP_DIR / "index.html").read_text(encoding="utf-8")
+        styles_css = (APP_DIR / "styles.css").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn("export const BATCH_MODAL_THRESHOLD = 10", parser_js)
+        self.assertIn("export function applyBatchPasteOptions", parser_js)
+        self.assertIn('id="batch-paste-modal"', index_html)
+        self.assertIn('id="batch-opt-dedupe"', index_html)
+        self.assertIn('id="batch-opt-remove-text"', index_html)
+        self.assertIn('id="btn-batch-add-all"', index_html)
+        self.assertIn("#batch-paste-modal", styles_css)
+        self.assertIn("promptBatchPasteOptions", main_js)
+        self.assertIn("BATCH_MODAL_THRESHOLD", main_js)
+        for key in (
+            "batch.title",
+            "batch.summary",
+            "batch.dedupeImages",
+            "batch.removeText",
+            "batch.result",
+            "batch.addCapped",
+            "batch.addAll",
         ):
             self.assertEqual(i18n_js.count(f"'{key}':"), 4, msg=f"Missing locale entries for {key}")
 

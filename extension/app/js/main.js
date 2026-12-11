@@ -1,7 +1,11 @@
 import { BoardStore } from './state.js';
 import { CanvasController, SNAP_SIZE, snapToGrid } from './canvas.js';
 import {
+  applyBatchPasteOptions,
+  BATCH_MODAL_THRESHOLD,
+  capBatchDescriptors,
   isSmallImageDimensions,
+  MAX_BATCH_PASTE_ITEMS,
   parseDataTransferItems,
   parsePlainInput,
   parsePlainInputs,
@@ -39,7 +43,39 @@ const exportPopoverEl = document.getElementById('export-popover');
 const importBtn = document.getElementById('btn-import');
 const importFileEl = document.getElementById('import-file');
 const clearBtn = document.getElementById('btn-clear');
+const batchModalEl = document.getElementById('batch-paste-modal');
+const batchSummaryEl = document.getElementById('batch-paste-summary');
+const batchDedupeEl = document.getElementById('batch-opt-dedupe');
+const batchRemoveTextEl = document.getElementById('batch-opt-remove-text');
+const batchResultEl = document.getElementById('batch-paste-result');
+const batchCancelBtn = document.getElementById('btn-batch-cancel');
+const batchAddAllBtn = document.getElementById('btn-batch-add-all');
+const batchAddPrimaryBtn = document.getElementById('btn-batch-add-primary');
 const toastContainerEl = document.getElementById('toast-container');
+
+const BATCH_PREFS_STORAGE_KEY = 'pinboard:v1:batchPrefs';
+
+function loadBatchPrefs() {
+  try {
+    const raw = localStorage.getItem(BATCH_PREFS_STORAGE_KEY);
+    if (!raw) return { dedupeImages: true, removeText: false };
+    const parsed = JSON.parse(raw);
+    return {
+      dedupeImages: parsed?.dedupeImages !== false,
+      removeText: Boolean(parsed?.removeText),
+    };
+  } catch {
+    return { dedupeImages: true, removeText: false };
+  }
+}
+
+function saveBatchPrefs(prefs) {
+  try {
+    localStorage.setItem(BATCH_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota errors for preference persistence.
+  }
+}
 
 const MULTI_ITEM_GAP = 18;
 let pasteOffsetStep = 0;
@@ -59,9 +95,15 @@ function showToast(message, isError = false) {
 
 applyStaticTranslations();
 
+let lastStorageErrorToastAt = 0;
+
 const store = new BoardStore({
   onStorageError: () => {
-    showToast(t('toast.storageQuota'), true);
+    const now = Date.now();
+    if (now - lastStorageErrorToastAt > 5000) {
+      lastStorageErrorToastAt = now;
+      showToast(t('toast.storageQuota'), true);
+    }
   },
 });
 
@@ -368,31 +410,103 @@ function spawnItemFromDescriptor(
   return item;
 }
 
-function spawnMultipleDescriptors(descriptors, anchorPoint) {
+function spawnMultipleDescriptors(descriptors, anchorPoint, { skipCap = false } = {}) {
   if (!Array.isArray(descriptors) || descriptors.length === 0) return [];
-  if (descriptors.length === 1) {
+
+  let cappedDescriptors = descriptors;
+  if (!skipCap) {
+    const capped = capBatchDescriptors(descriptors, MAX_BATCH_PASTE_ITEMS);
+    cappedDescriptors = capped.items;
+    if (capped.truncatedCount > 0) {
+      showToast(
+        t('toast.batchTruncated', {
+          limit: MAX_BATCH_PASTE_ITEMS,
+          total: capped.totalCount,
+        })
+      );
+    }
+  }
+
+  if (cappedDescriptors.length === 1) {
     activeAutoFlowBatchIds = [];
-    const item = spawnItemFromDescriptor(descriptors[0], anchorPoint);
+    const item = spawnItemFromDescriptor(cappedDescriptors[0], anchorPoint);
     return item ? [item] : [];
   }
 
-  const created = [];
-  const firstDims = resolveInitialDimensions(descriptors[0], { isMultiBatch: true });
+  const firstDims = resolveInitialDimensions(cappedDescriptors[0], { isMultiBatch: true });
   const baseLeft = Math.round(anchorPoint.x - firstDims.width / 2);
   let cursorY = Math.round(anchorPoint.y - firstDims.height / 2);
+  const useSnap = store.isSnapEnabled();
 
-  for (const descriptor of descriptors) {
-    const item = spawnItemFromDescriptor(
-      descriptor,
-      { x: baseLeft, y: cursorY },
-      { alignTopLeft: true, isMultiBatch: true, maxAutoWidth: 480 }
-    );
-    if (item) {
-      created.push(item);
-      cursorY = item.y + item.height + MULTI_ITEM_GAP;
-    }
+  const payloads = [];
+  const metaList = [];
+  for (const descriptor of cappedDescriptors) {
+    if (!descriptor) continue;
+    if (descriptor.error === 'BLOB_URL_UNSUPPORTED') continue;
+
+    const { width, height, hasExplicitSize } = resolveInitialDimensions(descriptor, {
+      isMultiBatch: true,
+    });
+    const rawX = Math.round(baseLeft);
+    const rawY = Math.round(cursorY);
+    const x = useSnap ? snapToGrid(rawX, SNAP_SIZE) : rawX;
+    const y = useSnap ? snapToGrid(rawY, SNAP_SIZE) : rawY;
+
+    payloads.push({
+      type: descriptor.type,
+      url: descriptor.url || '',
+      text: descriptor.text || '',
+      ...(descriptor.textStyle ? { textStyle: descriptor.textStyle } : {}),
+      embedId: descriptor.embedId || null,
+      startSeconds: descriptor.startSeconds || 0,
+      sourcePageUrl: descriptor.sourcePageUrl || '',
+      x,
+      y,
+      width,
+      height,
+      naturalWidth: descriptor.naturalWidth || 0,
+      naturalHeight: descriptor.naturalHeight || 0,
+      muted: true,
+      paused: false,
+      locked: false,
+    });
+    metaList.push({ hasExplicitSize });
+    cursorY = y + height + MULTI_ITEM_GAP;
   }
+
+  if (payloads.length === 0) return [];
+
+  const created = store.addItemsBatch(payloads, false);
   activeAutoFlowBatchIds = created.map((it) => it.id);
+
+  const DOM_CHUNK_SIZE = 20;
+  if (created.length <= DOM_CHUNK_SIZE) {
+    for (let i = 0; i < created.length; i += 1) {
+      renderer.createItemElement(created[i], metaList[i].hasExplicitSize, { maxAutoWidth: 480 });
+    }
+    renderer.setSelected(created[created.length - 1].id);
+    return created;
+  }
+
+  let cursor = 0;
+  const appendChunk = () => {
+    const end = Math.min(cursor + DOM_CHUNK_SIZE, created.length);
+    for (let i = cursor; i < end; i += 1) {
+      const targetItem = created[i];
+      if (!store.getItem(targetItem.id)) continue;
+      renderer.createItemElement(targetItem, metaList[i].hasExplicitSize, { maxAutoWidth: 480 });
+    }
+    cursor = end;
+    if (cursor < created.length) {
+      requestAnimationFrame(appendChunk);
+    } else {
+      const lastItem = created[created.length - 1];
+      if (lastItem && store.getItem(lastItem.id)) {
+        renderer.setSelected(lastItem.id);
+      }
+    }
+  };
+  appendChunk();
   return created;
 }
 
@@ -502,6 +616,8 @@ window.addEventListener('dragleave', (e) => {
   }
 });
 
+const PROBE_CONCURRENCY = 6;
+
 async function filterBatchSmallImages(
   descriptors,
   { minPx = SMALL_IMAGE_MIN_PX, timeoutMs = 1500 } = {}
@@ -513,16 +629,27 @@ async function filterBatchSmallImages(
   const stage1Kept = descriptors.filter((d) => !shouldFilterBatchImage(d, minPx));
   if (stage1Kept.length === 0) return [];
 
-  const results = await Promise.all(
-    stage1Kept.map(async (descriptor) => {
+  const results = new Array(stage1Kept.length);
+  let nextIdx = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const i = nextIdx;
+      nextIdx += 1;
+      if (i >= stage1Kept.length) return;
+
+      const descriptor = stage1Kept[i];
       if (!descriptor || descriptor.error || descriptor.type !== 'image') {
-        return descriptor;
+        results[i] = descriptor;
+        continue;
       }
+
       const hasKnownSize =
         (descriptor.width > 0 && descriptor.height > 0) ||
         (descriptor.naturalWidth > 0 && descriptor.naturalHeight > 0);
       if (hasKnownSize) {
-        return descriptor;
+        results[i] = descriptor;
+        continue;
       }
 
       const probed = await probeImageDimensions(descriptor.url, timeoutMs);
@@ -530,13 +657,16 @@ async function filterBatchSmallImages(
         descriptor.naturalWidth = probed.width;
         descriptor.naturalHeight = probed.height;
         if (isSmallImageDimensions(probed.width, probed.height, minPx)) {
-          return null;
+          results[i] = null;
+          continue;
         }
       }
-      return descriptor;
-    })
-  );
+      results[i] = descriptor;
+    }
+  };
 
+  const workerCount = Math.min(PROBE_CONCURRENCY, stage1Kept.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   return results.filter(Boolean);
 }
 
@@ -552,6 +682,9 @@ function probeImageDimensions(url, timeoutMs = 1500) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
       resolve(dims);
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
@@ -568,11 +701,134 @@ function probeImageDimensions(url, timeoutMs = 1500) {
   });
 }
 
+function promptBatchPasteOptions(descriptors) {
+  if (!batchModalEl || !Array.isArray(descriptors) || descriptors.length === 0) {
+    return Promise.resolve({ items: descriptors || [], skipCap: false });
+  }
+
+  return new Promise((resolve) => {
+    const prefs = loadBatchPrefs();
+    batchDedupeEl.checked = prefs.dedupeImages;
+    batchRemoveTextEl.checked = prefs.removeText;
+
+    const rawStats = applyBatchPasteOptions(descriptors, {
+      dedupeImages: false,
+      removeText: false,
+    });
+    batchSummaryEl.textContent = t('batch.summary', {
+      total: descriptors.length,
+      images: rawStats.imageCount,
+      texts: rawStats.textCount,
+      others: rawStats.otherMediaCount,
+    });
+
+    let currentResult = null;
+    const refreshPreview = () => {
+      const nextPrefs = {
+        dedupeImages: batchDedupeEl.checked,
+        removeText: batchRemoveTextEl.checked,
+      };
+      saveBatchPrefs(nextPrefs);
+
+      currentResult = applyBatchPasteOptions(descriptors, {
+        ...nextPrefs,
+        existingItems: store.getItems(),
+      });
+
+      const skippedParts = [];
+      if (currentResult.removedDupImageCount > 0) {
+        skippedParts.push(t('batch.skippedDup', { count: currentResult.removedDupImageCount }));
+      }
+      if (currentResult.removedTextCount > 0) {
+        skippedParts.push(t('batch.skippedText', { count: currentResult.removedTextCount }));
+      }
+      const skippedSuffix = skippedParts.length > 0 ? ` (${skippedParts.join(' · ')})` : '';
+      batchResultEl.textContent = t('batch.result', {
+        count: currentResult.items.length,
+        skipped: skippedSuffix,
+      });
+
+      if (currentResult.items.length > MAX_BATCH_PASTE_ITEMS) {
+        batchAddAllBtn.hidden = false;
+        batchAddAllBtn.textContent = t('batch.addAll', { count: currentResult.items.length });
+        batchAddPrimaryBtn.textContent = t('batch.addCapped', { limit: MAX_BATCH_PASTE_ITEMS });
+        batchAddPrimaryBtn.disabled = false;
+      } else {
+        batchAddAllBtn.hidden = true;
+        batchAddPrimaryBtn.textContent = t('batch.addCount', { count: currentResult.items.length });
+        batchAddPrimaryBtn.disabled = currentResult.items.length === 0;
+      }
+    };
+
+    const cleanup = () => {
+      batchModalEl.hidden = true;
+      batchDedupeEl.removeEventListener('change', refreshPreview);
+      batchRemoveTextEl.removeEventListener('change', refreshPreview);
+      batchCancelBtn.removeEventListener('click', onCancel);
+      batchAddPrimaryBtn.removeEventListener('click', onAddPrimary);
+      batchAddAllBtn.removeEventListener('click', onAddAll);
+      batchModalEl.removeEventListener('click', onBackdropClick);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+
+    const finish = (choice) => {
+      cleanup();
+      resolve(choice);
+    };
+
+    const onCancel = () => finish(null);
+    const onAddPrimary = () => {
+      if (!currentResult || currentResult.items.length === 0) {
+        finish(null);
+        return;
+      }
+      const capped =
+        currentResult.items.length > MAX_BATCH_PASTE_ITEMS
+          ? currentResult.items.slice(0, MAX_BATCH_PASTE_ITEMS)
+          : currentResult.items;
+      finish({ items: capped, skipCap: true });
+    };
+    const onAddAll = () => {
+      if (!currentResult || currentResult.items.length === 0) {
+        finish(null);
+        return;
+      }
+      finish({ items: currentResult.items, skipCap: true });
+    };
+    const onBackdropClick = (e) => {
+      if (e.target === batchModalEl) finish(null);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(null);
+      } else if (e.key === 'Enter' && !batchAddPrimaryBtn.disabled) {
+        e.preventDefault();
+        e.stopPropagation();
+        onAddPrimary();
+      }
+    };
+
+    refreshPreview();
+    batchModalEl.hidden = false;
+    batchDedupeEl.addEventListener('change', refreshPreview);
+    batchRemoveTextEl.addEventListener('change', refreshPreview);
+    batchCancelBtn.addEventListener('click', onCancel);
+    batchAddPrimaryBtn.addEventListener('click', onAddPrimary);
+    batchAddAllBtn.addEventListener('click', onAddAll);
+    batchModalEl.addEventListener('click', onBackdropClick);
+    window.addEventListener('keydown', onKeyDown, true);
+    batchAddPrimaryBtn.focus();
+  });
+}
+
 window.addEventListener('drop', async (e) => {
   if (!hasExternalDragPayload(e.dataTransfer)) return;
   e.preventDefault();
   dragDepth = 0;
   dropOverlayEl.hidden = true;
+  if (batchModalEl && !batchModalEl.hidden) return;
 
   const worldPt = canvas.screenToWorld(e.clientX, e.clientY);
   const descriptors = await parseDataTransferItems(e.dataTransfer);
@@ -581,22 +837,31 @@ window.addEventListener('drop', async (e) => {
     return;
   }
 
-  for (const descriptor of descriptors) {
-    if (descriptor.error || descriptor.type === 'text') continue;
-    if (!descriptor.width || !descriptor.height) {
-      const meta = await bridge.lookupDragMeta(descriptor.candidateUrls || [descriptor.url]);
-      if (meta && meta.width > 0 && meta.height > 0) {
-        descriptor.width = meta.width;
-        descriptor.height = meta.height;
-        descriptor.naturalWidth = meta.naturalWidth || descriptor.naturalWidth || 0;
-        descriptor.naturalHeight = meta.naturalHeight || descriptor.naturalHeight || 0;
-        descriptor.sourcePageUrl = meta.sourcePageUrl || descriptor.sourcePageUrl || '';
+  if (descriptors.length <= 10) {
+    for (const descriptor of descriptors) {
+      if (descriptor.error || descriptor.type === 'text') continue;
+      if (!descriptor.width || !descriptor.height) {
+        const meta = await bridge.lookupDragMeta(descriptor.candidateUrls || [descriptor.url]);
+        if (meta && meta.width > 0 && meta.height > 0) {
+          descriptor.width = meta.width;
+          descriptor.height = meta.height;
+          descriptor.naturalWidth = meta.naturalWidth || descriptor.naturalWidth || 0;
+          descriptor.naturalHeight = meta.naturalHeight || descriptor.naturalHeight || 0;
+          descriptor.sourcePageUrl = meta.sourcePageUrl || descriptor.sourcePageUrl || '';
+        }
       }
     }
   }
 
   const filtered = await filterBatchSmallImages(descriptors);
   if (filtered.length === 0) return;
+
+  if (filtered.length >= BATCH_MODAL_THRESHOLD) {
+    const choice = await promptBatchPasteOptions(filtered);
+    if (!choice || choice.items.length === 0) return;
+    spawnMultipleDescriptors(choice.items, worldPt, { skipCap: choice.skipCap });
+    return;
+  }
 
   spawnMultipleDescriptors(filtered, worldPt);
 });
@@ -605,6 +870,7 @@ window.addEventListener('drop', async (e) => {
 window.addEventListener('paste', async (e) => {
   if (isEditableTarget(e.target)) return;
   if (!e.clipboardData) return;
+  if (batchModalEl && !batchModalEl.hidden) return;
 
   const descriptors = await parseDataTransferItems(e.clipboardData);
   if (descriptors.length === 0) return;
@@ -615,6 +881,17 @@ window.addEventListener('paste', async (e) => {
 
   const center = canvas.getViewportCenterWorld();
   const offset = (pasteOffsetStep++ % 6) * MULTI_ITEM_GAP;
+  if (filtered.length >= BATCH_MODAL_THRESHOLD) {
+    const choice = await promptBatchPasteOptions(filtered);
+    if (!choice || choice.items.length === 0) return;
+    spawnMultipleDescriptors(
+      choice.items,
+      { x: center.x + offset, y: center.y + offset },
+      { skipCap: choice.skipCap }
+    );
+    return;
+  }
+
   spawnMultipleDescriptors(filtered, { x: center.x + offset, y: center.y + offset });
 });
 
@@ -735,7 +1012,7 @@ urlCancelBtn.addEventListener('click', () => {
   urlPopoverEl.hidden = true;
 });
 
-urlFormEl.addEventListener('submit', (e) => {
+urlFormEl.addEventListener('submit', async (e) => {
   e.preventDefault();
   const raw = urlInputEl.value.trim();
   if (!raw) return;
@@ -743,10 +1020,22 @@ urlFormEl.addEventListener('submit', (e) => {
   if (descriptors.length === 0) return;
   const center = canvas.getViewportCenterWorld();
   const offset = (pasteOffsetStep++ % 6) * MULTI_ITEM_GAP;
-  const created = spawnMultipleDescriptors(descriptors, {
-    x: center.x + offset,
-    y: center.y + offset,
-  });
+
+  let toSpawn = descriptors;
+  let skipCap = false;
+  if (descriptors.length >= BATCH_MODAL_THRESHOLD) {
+    urlPopoverEl.hidden = true;
+    const choice = await promptBatchPasteOptions(descriptors);
+    if (!choice || choice.items.length === 0) return;
+    toSpawn = choice.items;
+    skipCap = choice.skipCap;
+  }
+
+  const created = spawnMultipleDescriptors(
+    toSpawn,
+    { x: center.x + offset, y: center.y + offset },
+    { skipCap }
+  );
   if (created.length > 0) {
     urlPopoverEl.hidden = true;
     urlInputEl.value = '';
@@ -813,6 +1102,7 @@ clearBtn.addEventListener('click', () => {
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
+  if (batchModalEl && !batchModalEl.hidden) return;
   if (e.key === 'Escape') {
     urlPopoverEl.hidden = true;
     closeLayoutPopover();

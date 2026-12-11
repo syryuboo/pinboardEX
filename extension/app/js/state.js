@@ -330,6 +330,37 @@ export class BoardStore {
     return item;
   }
 
+  addItemsBatch(dataList, immediate = false) {
+    if (!Array.isArray(dataList) || dataList.length === 0) return [];
+    let nextZ = this.getMaxZIndex() + 1;
+    const now = Date.now();
+    const added = [];
+
+    for (const data of dataList) {
+      if (!data) continue;
+      const zIndex = data.zIndex || nextZ;
+      const item = normalizeItem(
+        {
+          ...data,
+          id: data.id || generateId(),
+          zIndex,
+          createdAt: data.createdAt || now,
+        },
+        zIndex
+      );
+      if (!item) continue;
+      this.state.items.push(item);
+      added.push(item);
+      nextZ = Math.max(nextZ + 1, item.zIndex + 1);
+    }
+
+    if (added.length > 0) {
+      this.save(immediate);
+      this._notify('items');
+    }
+    return added;
+  }
+
   updateItem(id, patch, immediate = false) {
     const idx = this.state.items.findIndex((item) => item.id === id);
     if (idx === -1) return null;
@@ -344,7 +375,7 @@ export class BoardStore {
     return next;
   }
 
-  batchUpdateItems(updates) {
+  batchUpdateItems(updates, immediate = false) {
     if (!Array.isArray(updates) || updates.length === 0) return [];
     const patchById = new Map();
     for (const entry of updates) {
@@ -366,7 +397,7 @@ export class BoardStore {
     }
 
     if (updatedItems.length > 0) {
-      this.save(true);
+      this.save(immediate);
       this._notify('items');
     }
     return updatedItems;
