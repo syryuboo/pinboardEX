@@ -381,6 +381,18 @@ export class BoardStore {
     return true;
   }
 
+  removeTextItems({ preserveLocked = true } = {}) {
+    const removedIds = this.state.items
+      .filter((item) => item.type === 'text' && (!preserveLocked || !item.locked))
+      .map((item) => item.id);
+    if (removedIds.length === 0) return [];
+    const removedSet = new Set(removedIds);
+    this.state.items = this.state.items.filter((item) => !removedSet.has(item.id));
+    this.save(true);
+    this._notify('items');
+    return removedIds;
+  }
+
   bringToFront(id) {
     const item = this.getItem(id);
     if (!item) return null;

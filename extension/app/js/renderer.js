@@ -318,6 +318,7 @@ export class Renderer {
       setBtn('lock', item.locked ? 'item.unlock' : 'item.lock', 'item.lockTitle');
       setBtn('open', 'item.open', 'item.openTitle');
       setBtn('delete', 'item.delete', 'item.deleteTitle');
+      setBtn('delete-all-text', 'item.deleteAllText', 'item.deleteAllTextTitle');
 
       const fallbackLink = el.querySelector('.item-fallback-actions a');
       if (fallbackLink) fallbackLink.textContent = t('fallback.openOriginal');
@@ -1050,6 +1051,33 @@ export class Renderer {
       },
       true
     );
+
+    if (item.type === 'text') {
+      addBtn(
+        'delete-all-text',
+        t('item.deleteAllText'),
+        t('item.deleteAllTextTitle'),
+        () => {
+          const targets = this.store
+            .getItems()
+            .filter((it) => it.type === 'text' && !it.locked);
+          if (targets.length === 0) {
+            this.onNotify(t('toast.deleteAllTextNone'));
+            return;
+          }
+          if (!window.confirm(t('confirm.deleteAllText', { count: targets.length }))) {
+            return;
+          }
+          this.clearInteractiveModes();
+          const removedIds = this.store.removeTextItems({ preserveLocked: true });
+          for (const rid of removedIds) {
+            this.removeElement(rid);
+          }
+          this.onNotify(t('toast.deletedAllText', { count: removedIds.length }));
+        },
+        true
+      );
+    }
 
     return bar;
   }

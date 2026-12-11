@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.9")
+        self.assertEqual(manifest.get("version"), "1.2.10")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -482,6 +482,23 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("probeImageDimensions", main_js)
         self.assertIn("filterBatchSmallImages", main_js)
         self.assertEqual(main_js.count("await filterBatchSmallImages(descriptors)"), 2)
+
+    def test_delete_all_text_toolbar_action(self) -> None:
+        state_js = (JS_DIR / "state.js").read_text(encoding="utf-8")
+        renderer_js = (JS_DIR / "renderer.js").read_text(encoding="utf-8")
+        i18n_js = (JS_DIR / "i18n.js").read_text(encoding="utf-8")
+
+        self.assertIn("removeTextItems(", state_js)
+        self.assertIn("'delete-all-text'", renderer_js)
+        self.assertIn("removeTextItems({ preserveLocked: true })", renderer_js)
+        for key in (
+            "item.deleteAllText",
+            "item.deleteAllTextTitle",
+            "confirm.deleteAllText",
+            "toast.deletedAllText",
+            "toast.deleteAllTextNone",
+        ):
+            self.assertEqual(i18n_js.count(f"'{key}':"), 4, msg=f"Missing locale entries for {key}")
 
 
 if __name__ == "__main__":
