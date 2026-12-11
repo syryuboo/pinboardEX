@@ -196,6 +196,7 @@ export function applyBatchPasteOptions(
   let removedDupImageCount = 0;
   let imageCount = 0;
   let textCount = 0;
+  let videoCount = 0;
   let otherMediaCount = 0;
 
   for (const descriptor of list) {
@@ -230,11 +231,15 @@ export function applyBatchPasteOptions(
         continue;
       }
       if (key) seenYouTubeKeys.add(key);
+      videoCount += 1;
       otherMediaCount += 1;
       items.push(descriptor);
       continue;
     }
 
+    if (descriptor.type === 'video' && !descriptor.error) {
+      videoCount += 1;
+    }
     otherMediaCount += 1;
     items.push(descriptor);
   }
@@ -245,6 +250,7 @@ export function applyBatchPasteOptions(
     removedDupImageCount,
     imageCount,
     textCount,
+    videoCount,
     otherMediaCount,
   };
 }

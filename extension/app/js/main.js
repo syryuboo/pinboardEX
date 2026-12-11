@@ -719,7 +719,7 @@ function promptBatchPasteOptions(descriptors) {
       total: descriptors.length,
       images: rawStats.imageCount,
       texts: rawStats.textCount,
-      others: rawStats.otherMediaCount,
+      videos: rawStats.videoCount,
     });
 
     let currentResult = null;

@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.12")
+        self.assertEqual(manifest.get("version"), "1.2.13")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -527,12 +527,15 @@ class PinboardPrototypeTests(unittest.TestCase):
 
         self.assertIn("export const BATCH_MODAL_THRESHOLD = 10", parser_js)
         self.assertIn("export function applyBatchPasteOptions", parser_js)
+        self.assertIn("videoCount", parser_js)
         self.assertIn('id="batch-paste-modal"', index_html)
         self.assertIn('id="batch-opt-dedupe"', index_html)
         self.assertIn('id="batch-opt-remove-text"', index_html)
         self.assertIn('id="btn-batch-add-all"', index_html)
         self.assertIn("#batch-paste-modal", styles_css)
         self.assertIn("promptBatchPasteOptions", main_js)
+        self.assertIn("videos: rawStats.videoCount", main_js)
+        self.assertIn("{videos}", i18n_js)
         self.assertIn("BATCH_MODAL_THRESHOLD", main_js)
         for key in (
             "batch.title",
