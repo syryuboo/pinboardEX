@@ -15,7 +15,7 @@ import {
 import { Renderer } from './renderer.js';
 import { InteractController } from './interact.js';
 import { ExtensionBridge } from './bridge.js';
-import { arrangeColumnsLayout } from './layout.js';
+import { arrangeColumnsLayout, hasMeaningfulViewportResize } from './layout.js';
 import { applyStaticTranslations, getLocale, refreshLocale, t } from './i18n.js';
 import { exportBoardAsHtml, exportBoardAsPngBlob, formatLocalTimestamp } from './exporter.js';
 import { hasMarkdownTable } from './markdown.js';
@@ -912,6 +912,7 @@ function runColumnLayout(cols) {
   }
   const preserveOrder = store.getLayoutCols() !== null;
   const rect = viewportEl.getBoundingClientRect();
+  syncViewportSizeSnapshot(rect);
   const result = arrangeColumnsLayout({
     cols,
     viewportWidth: rect.width,
@@ -933,6 +934,103 @@ function runColumnLayout(cols) {
       ? t('toast.layoutSkippedLocked', { count: result.skippedLockedCount })
       : '';
   showToast(t('toast.layoutDone', { cols, suffix }));
+}
+
+const VIEWPORT_RESIZE_DEBOUNCE_MS = 120;
+let viewportResizeTimer = null;
+let lastViewportSize = null;
+let currentTabId = null;
+
+function syncViewportSizeSnapshot(rect = viewportEl.getBoundingClientRect()) {
+  if (rect && rect.width > 0 && rect.height > 0) {
+    lastViewportSize = {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+  }
+}
+
+function applyViewportAutoReflow() {
+  viewportResizeTimer = null;
+  if (document.hidden) return;
+
+  const rect = viewportEl.getBoundingClientRect();
+  const nextSize = {
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  };
+  if (nextSize.width <= 0 || nextSize.height <= 0) return;
+
+  if (!lastViewportSize) {
+    lastViewportSize = nextSize;
+    return;
+  }
+  if (!hasMeaningfulViewportResize(lastViewportSize, nextSize)) return;
+
+  if (isCapturingPng || document.body.classList.contains('is-interacting')) {
+    scheduleViewportReflow();
+    return;
+  }
+
+  lastViewportSize = nextSize;
+  const cols = store.getLayoutCols();
+  if (cols === null || store.getItems().length === 0) return;
+
+  activeAutoFlowBatchIds = [];
+  arrangeColumnsLayout({
+    cols,
+    viewportWidth: nextSize.width,
+    viewportHeight: nextSize.height,
+    direction: store.getLayoutDirection(),
+    store,
+    renderer,
+    canvas,
+    preserveOrder: true,
+    resetCamera: false,
+  });
+}
+
+function scheduleViewportReflow() {
+  if (viewportResizeTimer !== null) {
+    clearTimeout(viewportResizeTimer);
+  }
+  viewportResizeTimer = setTimeout(applyViewportAutoReflow, VIEWPORT_RESIZE_DEBOUNCE_MS);
+}
+
+syncViewportSizeSnapshot();
+
+if (typeof ResizeObserver === 'function') {
+  const viewportResizeObserver = new ResizeObserver(() => {
+    scheduleViewportReflow();
+  });
+  viewportResizeObserver.observe(viewportEl);
+}
+
+window.addEventListener('resize', () => {
+  scheduleViewportReflow();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    scheduleViewportReflow();
+  }
+});
+
+if (typeof chrome !== 'undefined' && chrome.tabs?.onZoomChange?.addListener) {
+  try {
+    chrome.tabs.getCurrent?.((tab) => {
+      void chrome.runtime?.lastError;
+      if (tab && typeof tab.id === 'number') {
+        currentTabId = tab.id;
+      }
+    });
+  } catch (_) {}
+
+  chrome.tabs.onZoomChange.addListener((zoomChangeInfo) => {
+    if (currentTabId !== null && zoomChangeInfo?.tabId === currentTabId) {
+      scheduleViewportReflow();
+    }
+  });
 }
 
 layoutBtn.addEventListener('click', (e) => {

@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.14")
+        self.assertEqual(manifest.get("version"), "1.2.15")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -565,6 +565,20 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("Remove duplicate images & YouTube", i18n_js)
         self.assertIn("重複画像・YouTubeを除外", i18n_js)
         self.assertIn("去除重复图片和 YouTube", i18n_js)
+
+    def test_viewport_resize_and_zoom_auto_reflow(self) -> None:
+        layout_js = (JS_DIR / "layout.js").read_text(encoding="utf-8")
+        main_js = (JS_DIR / "main.js").read_text(encoding="utf-8")
+
+        self.assertIn("export function hasMeaningfulViewportResize", layout_js)
+        self.assertIn("hasMeaningfulViewportResize", main_js)
+        self.assertIn("VIEWPORT_RESIZE_DEBOUNCE_MS", main_js)
+        self.assertIn("ResizeObserver", main_js)
+        self.assertIn("applyViewportAutoReflow", main_js)
+        self.assertIn("scheduleViewportReflow", main_js)
+        self.assertIn("onZoomChange", main_js)
+        self.assertIn("resetCamera: false", main_js)
+        self.assertIn("preserveOrder: true", main_js)
 
 
 if __name__ == "__main__":

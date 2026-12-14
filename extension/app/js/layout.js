@@ -3,6 +3,23 @@ import { SNAP_SIZE, snapToGrid } from './canvas.js';
 export const GAP_SCALE = 0.7;
 
 /**
+ * Return true when both viewport snapshots are positive and width or height
+ * changed by at least `threshold` CSS pixels.
+ */
+export function hasMeaningfulViewportResize(prevSize, nextSize, threshold = 2) {
+  if (!nextSize || !(nextSize.width > 0) || !(nextSize.height > 0)) {
+    return false;
+  }
+  if (!prevSize || !(prevSize.width > 0) || !(prevSize.height > 0)) {
+    return false;
+  }
+  return (
+    Math.abs(nextSize.width - prevSize.width) >= threshold ||
+    Math.abs(nextSize.height - prevSize.height) >= threshold
+  );
+}
+
+/**
  * Compute proportional column metrics (outerPadding, gap, colWidth, startX, startY)
  * scaled to the current Pinboard viewport width and snapped to the 1/5 grid.
  */
