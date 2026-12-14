@@ -369,7 +369,7 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("onItemAutoResize", main_js)
         self.assertIn("onItemAutoResize", renderer_js)
         self.assertIn("autoMaxWidths", renderer_js)
-        self.assertEqual(manifest.get("version"), "1.2.13")
+        self.assertEqual(manifest.get("version"), "1.2.14")
 
         privacy_path = PINBOARD_ROOT / "PRIVACY.md"
         self.assertTrue(privacy_path.is_file(), "Missing PRIVACY.md for Chrome Web Store")
@@ -391,6 +391,8 @@ class PinboardPrototypeTests(unittest.TestCase):
         self.assertIn("setLayoutDirection", state_js)
         self.assertIn("direction === 'vertical'", layout_js)
         self.assertIn("maxColumnBottom", layout_js)
+        self.assertIn("balancedColumnBottom", layout_js)
+        self.assertIn("effectiveColumnBottom", layout_js)
         self.assertIn("currentCol < metrics.cols - 1", layout_js)
         self.assertIn("viewportHeight: act.viewportHeight", interact_js)
         self.assertIn("direction: act.direction", interact_js)

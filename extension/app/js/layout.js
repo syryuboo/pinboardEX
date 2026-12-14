@@ -95,15 +95,39 @@ export function computeLayoutPlacements({
   if (direction === 'vertical') {
     const safeViewportHeight = Math.max(320, Number(viewportHeight) || 720);
     const maxColumnBottom = Math.max(metrics.startY + 240, safeViewportHeight - 72);
+    const itemHeights = orderedItems.map((item) =>
+      computeTargetHeight(renderer, item, metrics.colWidth)
+    );
+    const suffixHeightSum = new Array(orderedItems.length + 1).fill(0);
+    for (let i = orderedItems.length - 1; i >= 0; i -= 1) {
+      suffixHeightSum[i] = suffixHeightSum[i + 1] + itemHeights[i];
+    }
+
     let currentCol = 0;
     let currentY = metrics.startY;
     let colItemCount = 0;
 
-    for (const item of orderedItems) {
+    for (let i = 0; i < orderedItems.length; i += 1) {
+      const item = orderedItems[i];
       const width = metrics.colWidth;
-      const height = computeTargetHeight(renderer, item, width);
+      const height = itemHeights[i];
 
-      if (colItemCount > 0 && currentY + height > maxColumnBottom && currentCol < metrics.cols - 1) {
+      const remainingCols = Math.max(1, metrics.cols - currentCol);
+      const remainingItems = orderedItems.length - i;
+      const usedInCurrentCol = colItemCount > 0 ? currentY - metrics.startY : 0;
+      const remainingContentHeight =
+        usedInCurrentCol +
+        suffixHeightSum[i] +
+        Math.max(0, remainingItems - remainingCols) * metrics.gap;
+      const balancedColumnBottom =
+        metrics.startY + Math.ceil(remainingContentHeight / remainingCols);
+      const effectiveColumnBottom = Math.max(maxColumnBottom, balancedColumnBottom);
+
+      if (
+        colItemCount > 0 &&
+        currentY + height > effectiveColumnBottom &&
+        currentCol < metrics.cols - 1
+      ) {
         currentCol += 1;
         currentY = metrics.startY;
         colItemCount = 0;
